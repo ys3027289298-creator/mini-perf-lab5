@@ -1,0 +1,236 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>p5_lru 缓存基准台</title>
+<style>
+  :root {
+    --bg: #0f1419; --panel: #171d24; --border: #2a333d; --text: #d8dee6;
+    --muted: #8b98a5; --accent: #4fc3f7; --ok: #4caf7d; --bad: #e05c6a;
+    --mono: ui-monospace, SFMono-Regular, "JetBrains Mono", Consolas, monospace;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: var(--bg); color: var(--text);
+    font: 14px/1.55 -apple-system, "Segoe UI", "Noto Sans SC", sans-serif;
+  }
+  .wrap { max-width: 1080px; margin: 0 auto; padding: 28px 20px 60px; }
+  h1 { font-size: 20px; font-weight: 600; margin: 0 0 4px; }
+  .sub { color: var(--muted); font-size: 13px; margin-bottom: 24px; }
+  .panel {
+    background: var(--panel); border: 1px solid var(--border);
+    border-radius: 10px; padding: 18px 20px; margin-bottom: 18px;
+  }
+  .panel h2 { font-size: 14px; font-weight: 600; margin: 0 0 14px;
+    color: var(--muted); letter-spacing: .04em; text-transform: uppercase; }
+  .controls { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+  button {
+    background: #22303c; color: var(--text); border: 1px solid var(--border);
+    border-radius: 7px; padding: 8px 14px; font-size: 13px; cursor: pointer;
+    font-family: inherit; transition: background .15s, border-color .15s;
+  }
+  button:hover { background: #2b3b49; border-color: var(--accent); }
+  button:disabled { opacity: .5; cursor: wait; }
+  button.primary { background: #1d4a63; border-color: #2f6f8f; }
+  button.primary:hover { background: #24607d; }
+  input {
+    background: #10171d; color: var(--text); border: 1px solid var(--border);
+    border-radius: 7px; padding: 8px 10px; width: 110px; font-family: var(--mono);
+    font-size: 13px;
+  }
+  label { color: var(--muted); font-size: 13px; }
+  .cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; }
+  .card { background: #131a21; border: 1px solid var(--border); border-radius: 8px; padding: 12px 14px; }
+  .card .k { color: var(--muted); font-size: 12px; }
+  .card .v { font-family: var(--mono); font-size: 20px; margin-top: 4px; }
+  .card .v small { font-size: 12px; color: var(--muted); }
+  .badges { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; }
+  .badge {
+    border-radius: 999px; padding: 4px 11px; font-size: 12px; font-family: var(--mono);
+    border: 1px solid var(--border);
+  }
+  .badge.ok { color: var(--ok); border-color: #2c5c46; background: #12251d; }
+  .badge.bad { color: var(--bad); border-color: #5c2c34; background: #251216; }
+  table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  th, td { text-align: right; padding: 7px 9px; border-bottom: 1px solid var(--border); }
+  th { color: var(--muted); font-weight: 500; font-size: 12px; }
+  td.l, th.l { text-align: left; font-family: var(--mono); }
+  tbody tr:hover { background: #1a232c; }
+  .mono { font-family: var(--mono); }
+  .ok { color: var(--ok); } .bad { color: var(--bad); }
+  .muted { color: var(--muted); }
+  .err { color: var(--bad); font-family: var(--mono); font-size: 12px; }
+  .foot { color: var(--muted); font-size: 12px; margin-top: 10px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>p5_lru 缓存基准台</h1>
+  <div class="sub">
+    哈希索引 + 双向链表，放 / 取 / 淘汰均摊 O(1)。页面每次操作都向服务端触发真实批次，
+    按请求落库；下方表格是该批次写入 <span class="mono">lru_bench</span> 的基准记录。
+  </div>
+
+  <div class="panel">
+    <h2>触发一批</h2>
+    <div class="controls">
+      <button class="primary" onclick="runPut(10000, 32000)">放 1 万次（cap 32000）</button>
+      <button onclick="runPut(32000, 32000)">装满 32000 条</button>
+      <button onclick="runPut(10000, 32)">cap 32（小表）</button>
+      <span style="width:1px;height:22px;background:var(--border)"></span>
+      <label>n <input id="n" type="number" value="10000" min="1"></label>
+      <label>cap <input id="cap" type="number" value="32000" min="1"></label>
+      <button onclick="runCustom()">按上值放</button>
+      <button onclick="refresh(50)">刷新表格</button>
+    </div>
+    <div id="msg" class="foot"></div>
+    <div id="last"></div>
+  </div>
+
+  <div class="panel">
+    <h2>聚合</h2>
+    <div id="stats" class="cards"></div>
+  </div>
+
+  <div class="panel">
+    <h2>基准记录（lru_bench）</h2>
+    <table>
+      <thead>
+        <tr>
+          <th class="l">时间</th><th class="l">模式</th>
+          <th>cap</th><th>批次</th><th>放 ns</th><th>取 ns</th>
+          <th>命中</th><th>淘汰</th><th>额外/表</th><th>值一致</th><th>判定</th>
+        </tr>
+      </thead>
+      <tbody id="rows"><tr><td colspan="11" class="muted">加载中…</td></tr></tbody>
+    </table>
+    <div class="foot">单位 ns 为单次放/取；额外/表 = 桶数组字节数 / 条目表字节数，判据 <= 1。</div>
+  </div>
+</div>
+
+<script>
+const fmt = (v, d = 2) => (v === null || v === undefined) ? "-" :
+  Number(v).toLocaleString("zh-CN", { maximumFractionDigits: d });
+
+async function api(path, opts) {
+  const r = await fetch(path, opts);
+  if (!r.ok) {
+    let t = await r.text();
+    throw new Error("HTTP " + r.status + ": " + t);
+  }
+  return r.json();
+}
+
+function badge(ok, text) {
+  return `<span class="badge ${ok ? "ok" : "bad"}">${ok ? "✓" : "✗"} ${text}</span>`;
+}
+
+function renderLast(row) {
+  const el = document.getElementById("last");
+  const c = row.criteria || {};
+  el.innerHTML = `
+    <div class="cards" style="margin-top:16px">
+      <div class="card"><div class="k">单次放</div>
+        <div class="v">${fmt(row.ns_per_put)} <small>ns</small></div></div>
+      <div class="card"><div class="k">单次取</div>
+        <div class="v">${fmt(row.ns_per_get)} <small>ns</small></div></div>
+      <div class="card"><div class="k">批次</div>
+        <div class="v">${fmt(row.batch, 0)}</div></div>
+      <div class="card"><div class="k">容量 cap</div>
+        <div class="v">${fmt(row.cap, 0)}</div></div>
+      <div class="card"><div class="k">淘汰</div>
+        <div class="v">${fmt(row.evictions, 0)}</div></div>
+      <div class="card"><div class="k">额外/表</div>
+        <div class="v">${fmt(row.aux_ratio, 2)} <small>x</small></div></div>
+    </div>
+    <div class="badges">
+      ${badge(c.put_within_limit, "单次放 <= " + row.limit_ns + " ns")}
+      ${badge(c.aux_le_table, "额外内存 <= 表")}
+      ${badge(c.values_consistent, "放进去能取出来")}
+    </div>`;
+}
+
+async function runPut(n, cap) {
+  document.getElementById("n").value = n;
+  document.getElementById("cap").value = cap;
+  const msg = document.getElementById("msg");
+  msg.textContent = "请求中…";
+  document.querySelectorAll("button").forEach(b => b.disabled = true);
+  try {
+    const row = await api("/api/put", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ n: n, cap: cap }),
+    });
+    msg.textContent = `批次 ${row.batch} 完成，记录 #${row.id}`;
+    renderLast(row);
+    await refresh(50);
+  } catch (e) {
+    msg.innerHTML = '<span class="err">' + e.message + "</span>";
+  } finally {
+    document.querySelectorAll("button").forEach(b => b.disabled = false);
+  }
+}
+
+function runCustom() {
+  const n = Math.max(1, parseInt(document.getElementById("n").value || "10000", 10));
+  const cap = Math.max(1, parseInt(document.getElementById("cap").value || "32000", 10));
+  runPut(n, cap);
+}
+
+function renderRows(rows) {
+  const tb = document.getElementById("rows");
+  if (!rows.length) {
+    tb.innerHTML = '<tr><td colspan="11" class="muted">还没有记录，点上面按钮跑一批。</td></tr>';
+    return;
+  }
+  tb.innerHTML = rows.map(r => `
+    <tr>
+      <td class="l">${r.created_at || ""}</td>
+      <td class="l">${r.mode}</td>
+      <td>${fmt(r.cap, 0)}</td>
+      <td>${fmt(r.batch, 0)}</td>
+      <td>${fmt(r.ns_per_put)}</td>
+      <td>${fmt(r.ns_per_get)}</td>
+      <td>${fmt(r.hits, 0)}</td>
+      <td>${fmt(r.evictions, 0)}</td>
+      <td>${fmt(r.aux_ratio, 2)}x</td>
+      <td class="${r.order_ok ? "ok" : "bad"}">${r.order_ok ? "✓" : "✗"}</td>
+      <td class="${r.passed ? "ok" : "bad"}">${r.passed ? "通过" : "未过"}</td>
+    </tr>`).join("");
+}
+
+function renderStats(s) {
+  document.getElementById("stats").innerHTML = `
+    <div class="card"><div class="k">运行次数</div>
+      <div class="v">${fmt(s.runs, 0)}</div></div>
+    <div class="card"><div class="k">累计放入</div>
+      <div class="v">${fmt(s.total_puts, 0)}</div></div>
+    <div class="card"><div class="k">平均单次放</div>
+      <div class="v">${fmt(s.avg_ns_per_put)} <small>ns</small></div></div>
+    <div class="card"><div class="k">最好单次放</div>
+      <div class="v">${fmt(s.best_ns_per_put)} <small>ns</small></div></div>
+    <div class="card"><div class="k">累计淘汰</div>
+      <div class="v">${fmt(s.total_evictions, 0)}</div></div>
+    <div class="card"><div class="k">最大 cap</div>
+      <div class="v">${fmt(s.max_cap, 0)}</div></div>
+    <div class="card"><div class="k">通过批次数</div>
+      <div class="v">${fmt(s.passed_runs, 0)}</div></div>`;
+}
+
+async function refresh(limit) {
+  try {
+    const data = await api("/api/bench?limit=" + (limit || 50));
+    renderRows(data.rows);
+    renderStats(data.stats);
+  } catch (e) {
+    document.getElementById("msg").innerHTML = '<span class="err">' + e.message + "</span>";
+  }
+}
+
+refresh(50);
+setInterval(() => refresh(50), 5000);
+</script>
+</body>
+</html>

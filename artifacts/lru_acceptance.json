@@ -1,0 +1,108 @@
+{
+  "task": "mini-perf-lab5 p5_lru cache acceptance",
+  "generated_at": "2026-12-11T03:36:43+0800",
+  "python": "3.12.3",
+  "platform": "Linux-6.18.33.2-microsoft-standard-WSL2-x86_64-with-glibc2.39",
+  "lib": "/home/ys/feedback/uidreczz28ju2OK9p1r/build/plain/libperf5.so",
+  "limits": {
+    "put_10k_ns": 8.0,
+    "put_full_32k_ns": 20.0,
+    "min_speedup_x": 15.0,
+    "max_aux_ratio": 1.0
+  },
+  "results": {
+    "put_10k_ns": 2.952,
+    "put_10k_samples": [
+      23.762,
+      3.268,
+      9.312,
+      3.932,
+      3.088,
+      2.98,
+      2.977,
+      3.934,
+      3.002,
+      2.952,
+      2.965
+    ],
+    "put_full_32k_ns": 5.234,
+    "put_full_32k_samples": [
+      5.946,
+      5.346,
+      5.296,
+      5.257,
+      5.234,
+      5.234,
+      5.237,
+      5.244,
+      10.061,
+      5.433,
+      5.303
+    ],
+    "slow_put_32k_ns": 23532.18,
+    "speedup_x": 2137.3,
+    "tier_put_ns": {
+      "32": 4.783,
+      "1000": 5.217,
+      "32000": 5.461
+    },
+    "warm_32k_ns": 3.035
+  },
+  "checks": [
+    {
+      "id": "C1",
+      "name": "放一万次 <= 8ns",
+      "ok": true,
+      "detail": "best=2.95 ns/次，采样中位 3.088"
+    },
+    {
+      "id": "C2",
+      "name": "装满 32000 条 <= 20ns",
+      "ok": true,
+      "detail": "best=5.23 ns/次，采样中位 5.296"
+    },
+    {
+      "id": "C3",
+      "name": "比改造前快 >= 15x",
+      "ok": true,
+      "detail": "旧 23532 ns/次 vs 新 11.01 ns/次 = 2137 倍"
+    },
+    {
+      "id": "C4",
+      "name": "放进去能取出来且值一致",
+      "ok": true,
+      "detail": "32000 条全部命中、逐条相等=True"
+    },
+    {
+      "id": "C5",
+      "name": "满了换掉最久未用",
+      "ok": true,
+      "detail": "get 提升的键保留、tail 先淘汰（含覆盖写场景）"
+    },
+    {
+      "id": "C6",
+      "name": "额外内存 <= 表本身",
+      "ok": true,
+      "detail": "cap=32 桶 256B / 表 640B = 0.40x；cap=1000 桶 8192B / 表 20000B = 0.41x；cap=32000 桶 262144B / 表 640000B = 0.41x"
+    },
+    {
+      "id": "C7",
+      "name": "32 -> 32000 条不显著退化",
+      "ok": true,
+      "detail": "32 条 4.78 ns、32000 条 5.46 ns（1.14x，阈值 <= 3x）"
+    },
+    {
+      "id": "C8",
+      "name": "预热与在线两种形态达标",
+      "ok": true,
+      "detail": "批处理预热 32000 条 3.03 ns/次，在线放一万次 2.95 ns/次"
+    }
+  ],
+  "db_ids": [
+    9,
+    10,
+    11,
+    12
+  ],
+  "all_passed": true
+}

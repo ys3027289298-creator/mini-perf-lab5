@@ -84,13 +84,72 @@ void   p5_skip_init(p5_skip *s);
 int    p5_skip_insert(p5_skip *s, int key);
 int    p5_skip_find(const p5_skip *s, int key);
 
-/* ---- 第二批：LRU 缓存 ---- */
-#define P5_LRU 32
-typedef struct { int key; int val; unsigned tick; int used; } p5_lent;
-typedef struct { p5_lent e[P5_LRU]; unsigned now; } p5_lru;
-void   p5_lru_init(p5_lru *c);
+/* ---- 第二批：LRU 缓存 ----
+ * 旧实现是定长 32 条的数组线性扫描：每放一条要扫全表，条目一多就退化。
+ * 新实现用开放寻址哈希（2 的幂桶 + 斐波那契乘性散列取高位）做索引，
+ * 侵入式双向链表维护最近使用顺序（head 最近、tail 最久）；条目记录自己
+ * 的桶位，淘汰时按桶位做后移删除，放、取、淘汰都是 O(1)。
+ * 条目与桶在 init/destroy_cap 时一次分配，运行期不再分配。
+ * 桶数组是唯一的“表外”内存：每桶 4 字节、桶数是 >= 2*cap 的最小 2 的幂
+ * （即 < 4*cap），所以额外内存 < 16 字节/条目，少于条目表本身的 20 字节/条目。 */
+#define P5_LRU_DEFAULT_CAP 32
+
+typedef struct {
+    int key;
+    int val;
+    int prev;   /* LRU 链表前驱槽位，-1 为头 */
+    int next;   /* LRU 链表后继槽位，-1 为尾 */
+    int bpos;   /* 本条目在桶数组中的位置，淘汰删除用 */
+} p5_lru_ent;
+
+typedef struct {
+    p5_lru_ent *e;             /* 条目表，长度 cap */
+    int        *b;             /* 桶，存槽位 + 1，0 为空 */
+    size_t      cap;           /* 缓存容量（条目数） */
+    size_t      nb;            /* 桶数，2 的幂 */
+    unsigned    shift;         /* 32 - log2(nb)，散列取高位移位量 */
+    size_t      n;             /* 当前存活条目数 */
+    size_t      used;          /* 条目表槽位高水位 */
+    int         free_head;     /* 删除回收的空闲槽位链，-1 为空 */
+    int         head;          /* 最近使用槽位 */
+    int         tail;          /* 最久未用槽位 */
+    unsigned long long puts;
+    unsigned long long hits;
+    unsigned long long misses;
+    unsigned long long evictions;
+} p5_lru;
+
+int    p5_lru_init(p5_lru *c);                  /* 默认容量 P5_LRU_DEFAULT_CAP */
+int    p5_lru_init_cap(p5_lru *c, size_t cap);  /* 指定容量 */
+void   p5_lru_destroy(p5_lru *c);
+int    p5_lru_put(p5_lru *c, int key, int val);
 int    p5_lru_get(p5_lru *c, int key, int *val);
-void   p5_lru_put(p5_lru *c, int key, int val);
+int    p5_lru_peek(const p5_lru *c, int key, int *val);  /* 查询但不更新使用顺序 */
+int    p5_lru_contains(const p5_lru *c, int key);
+int    p5_lru_remove(p5_lru *c, int key);
+void   p5_lru_clear(p5_lru *c);
+/* 批量：整段连续 int 一次封送。put 返回写入条数；get 返回命中数，
+ * 命中项写入 vals[i]，未命中项不动。 */
+size_t p5_lru_put_batch(p5_lru *c, const int *keys, const int *vals, size_t n);
+size_t p5_lru_get_batch(p5_lru *c, const int *keys, int *vals, size_t n);
+size_t p5_lru_len(const p5_lru *c);
+size_t p5_lru_capacity(const p5_lru *c);
+size_t p5_lru_buckets(const p5_lru *c);
+size_t p5_lru_table_bytes(const p5_lru *c);  /* 条目表字节数 */
+size_t p5_lru_aux_bytes(const p5_lru *c);    /* 桶数组字节数（表外内存） */
+size_t p5_lru_heap_bytes(const p5_lru *c);   /* 两者之和 */
+unsigned long long p5_lru_puts(const p5_lru *c);
+unsigned long long p5_lru_hits(const p5_lru *c);
+unsigned long long p5_lru_misses(const p5_lru *c);
+unsigned long long p5_lru_evictions(const p5_lru *c);
+
+/* 旧慢实现（复现基线）：线性扫描的定长式缓存，容量可指定，仅在基准对照中使用 */
+typedef struct { int key; int val; unsigned tick; int used; } p5_lent_slow;
+typedef struct { p5_lent_slow *e; size_t cap; size_t n; unsigned now; } p5_lru_slow;
+int    p5_lru_slow_init(p5_lru_slow *c, size_t cap);
+void   p5_lru_slow_destroy(p5_lru_slow *c);
+void   p5_lru_slow_put(p5_lru_slow *c, int key, int val);
+int    p5_lru_slow_get(p5_lru_slow *c, int key, int *val);
 
 /* ---- 第二批：二维 ---- */
 void   p5_mat_transpose(const double *a, double *out, size_t n);

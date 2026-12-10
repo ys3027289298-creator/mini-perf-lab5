@@ -1,0 +1,7 @@
+{
+  "tiers": [
+    {"cap": 32, "slow_put_ns": 33.90, "fast_put_ns": 4.50, "put_speedup_x": 7.5, "slow_get_ns": 4.72, "fast_get_ns": 2.34, "get_speedup_x": 2.0},
+    {"cap": 1000, "slow_put_ns": 882.41, "fast_put_ns": 4.99, "put_speedup_x": 177.0, "slow_get_ns": 120.30, "fast_get_ns": 1.92, "get_speedup_x": 62.7},
+    {"cap": 32000, "slow_put_ns": 33420.17, "fast_put_ns": 5.25, "put_speedup_x": 6364.2, "slow_get_ns": 4100.12, "fast_get_ns": 2.30, "get_speedup_x": 1782.6}
+  ]
+}
