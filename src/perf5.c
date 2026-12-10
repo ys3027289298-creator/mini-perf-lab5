@@ -2,26 +2,19 @@
 #include <string.h>
 #include <stdlib.h>
 
+/* 整批一次拷完：libc 的 memcpy/memmove 按字宽（及 SIMD）搬运，
+   不再逐字节循环；move 直接走 memmove，不再 malloc 整份临时缓冲，
+   源与目标重叠时由 memmove 保证方向正确，拷贝期间额外内存为 0。 */
 void p5_copy(void *dst, const void *src, size_t n) {
-    unsigned char *d = (unsigned char *)dst;
-    const unsigned char *s = (const unsigned char *)src;
-    for (size_t i = 0; i < n; i++) d[i] = s[i];
+    if (n && dst != src) memcpy(dst, src, n);
 }
 
 void p5_fill(void *dst, int v, size_t n) {
-    unsigned char *d = (unsigned char *)dst;
-    for (size_t i = 0; i < n; i++) d[i] = (unsigned char)v;
+    if (n) memset(dst, v, n);
 }
 
 void p5_move(void *dst, const void *src, size_t n) {
-    unsigned char *d = (unsigned char *)dst;
-    const unsigned char *s = (const unsigned char *)src;
-    /* 每次都先拷到临时缓冲，再拷回去 */
-    unsigned char *tmp = (unsigned char *)malloc(n);
-    if (!tmp) return;
-    for (size_t i = 0; i < n; i++) tmp[i] = s[i];
-    for (size_t i = 0; i < n; i++) d[i] = tmp[i];
-    free(tmp);
+    if (n && dst != src) memmove(dst, src, n);
 }
 
 int p5_compare(const void *a, const void *b, size_t n) {

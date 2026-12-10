@@ -1,6 +1,52 @@
 #include <stdio.h>
 #include <string.h>
+#include <stdlib.h>
 #include "perf5.h"
+
+static int fails = 0;
+#define CHECK(cond, msg) do { if (!(cond)) { printf("FAIL: %s\n", msg); fails++; } } while (0)
+
+static void test_fast_paths(void) {
+    /* 大块整批拷贝：正确性 + 与 libc 参考实现一致 */
+    size_t n = 1 << 20;
+    unsigned char *s = malloc(n), *d = malloc(n);
+    CHECK(s && d, "alloc 1MB");
+    for (size_t i = 0; i < n; i++) s[i] = (unsigned char)(i * 37 + 11);
+    p5_copy(d, s, n);
+    CHECK(memcmp(d, s, n) == 0, "p5_copy 1MB byte-exact");
+
+    /* 同址与 0 长度不得出错 */
+    p5_copy(d, d, n);
+    p5_copy(d, s, 0);
+    p5_move(d, s, 0);
+    CHECK(memcmp(d, s, n) == 0, "same-address / zero-length safe");
+
+    /* 重叠移动：目标在后（向前覆盖，需从尾部拷） */
+    size_t m = 4096;
+    unsigned char *buf = malloc(m);
+    for (size_t i = 0; i < m; i++) buf[i] = (unsigned char)i;
+    p5_move(buf + 64, buf, m - 128);
+    int fwd_ok = 1;
+    for (size_t i = 0; i < m - 128; i++)
+        if (buf[64 + i] != (unsigned char)i) { fwd_ok = 0; break; }
+    CHECK(fwd_ok, "p5_move forward-overlap correct");
+
+    /* 重叠移动：目标在前（向后覆盖，需从头部拷） */
+    for (size_t i = 0; i < m; i++) buf[i] = (unsigned char)i;
+    p5_move(buf, buf + 64, m - 128);
+    int bwd_ok = 1;
+    for (size_t i = 0; i < m - 128; i++)
+        if (buf[i] != (unsigned char)(i + 64)) { bwd_ok = 0; break; }
+    CHECK(bwd_ok, "p5_move backward-overlap correct");
+
+    /* fill 走 memset */
+    p5_fill(d, 0x5a, n);
+    int fill_ok = 1;
+    for (size_t i = 0; i < n; i++) if (d[i] != 0x5a) { fill_ok = 0; break; }
+    CHECK(fill_ok, "p5_fill 1MB byte-exact");
+
+    free(buf); free(d); free(s);
+}
 
 int main(void) {
     setbuf(stdout, NULL);
@@ -67,5 +113,9 @@ int main(void) {
     printf("group_sum %zu:", g);
     for (size_t i = 0; i < g; i++) printf(" %d=%ld", uniq[i], sums[i]);
     printf("\n");
+
+    test_fast_paths();
+    if (fails) { printf("%d CHECK(s) FAILED\n", fails); return 1; }
+    printf("all checks passed\n");
     return 0;
 }

@@ -1,0 +1,122 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>整批内存拷贝基准</title>
+<style>
+  :root { --bg:#0f1419; --card:#1a2129; --line:#2a3441; --fg:#e6edf3;
+          --muted:#8b98a5; --ok:#3fb950; --bad:#f85149; --accent:#58a6ff; }
+  * { box-sizing: border-box; }
+  body { margin:0; font:14px/1.6 -apple-system,"Segoe UI",Roboto,"PingFang SC",
+         "Microsoft YaHei",sans-serif; background:var(--bg); color:var(--fg); }
+  header { padding:24px 32px 8px; }
+  h1 { font-size:20px; margin:0 0 4px; }
+  .meta { color:var(--muted); font-size:13px; }
+  main { padding:16px 32px 40px; }
+  .cards { display:flex; gap:12px; flex-wrap:wrap; margin:16px 0 24px; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:10px;
+          padding:14px 18px; min-width:150px; }
+  .card .k { color:var(--muted); font-size:12px; }
+  .card .v { font-size:22px; font-weight:600; margin-top:2px; }
+  table { width:100%; border-collapse:collapse; background:var(--card);
+          border:1px solid var(--line); border-radius:10px; overflow:hidden; }
+  th, td { padding:9px 12px; text-align:right; border-bottom:1px solid var(--line);
+           font-variant-numeric:tabular-nums; }
+  th:first-child, td:first-child, th:nth-child(2), td:nth-child(2) { text-align:left; }
+  th { color:var(--muted); font-weight:500; font-size:12px; background:#141b23; }
+  tr:last-child td { border-bottom:none; }
+  .pass { color:var(--ok); font-weight:600; }
+  .fail { color:var(--bad); font-weight:600; }
+  .tag { display:inline-block; padding:1px 8px; border-radius:999px; font-size:12px;
+         border:1px solid var(--line); color:var(--muted); }
+  h2 { font-size:15px; margin:28px 0 10px; }
+  button { background:var(--accent); color:#0d1117; border:none; border-radius:8px;
+           padding:8px 16px; font-weight:600; cursor:pointer; }
+  button:disabled { opacity:.5; cursor:default; }
+  #status { color:var(--muted); margin-left:12px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>整批内存拷贝基准</h1>
+  <div class="meta" id="meta">加载中…</div>
+</header>
+<main>
+  <div class="cards" id="cards"></div>
+
+  <h2>分档明细 <span class="tag">每批一次 FFI（进出共两次封送）</span></h2>
+  <table>
+    <thead><tr>
+      <th>每批大小</th><th>情形</th><th>迭代</th><th>最小耗时</th><th>中位耗时</th>
+      <th>时延预算</th><th>FFI 次数</th><th>内容一致</th><th>判定</th>
+    </tr></thead>
+    <tbody id="rows"></tbody>
+  </table>
+
+  <h2>整批 vs 逐块（A/B 对照）</h2>
+  <table>
+    <thead><tr><th>路径</th><th>块数</th><th>FFI 次数</th><th>中位耗时</th></tr></thead>
+    <tbody id="ab"></tbody>
+  </table>
+
+  <p style="margin-top:24px">
+    <button id="rerun">重跑全量基准</button><span id="status"></span>
+  </p>
+</main>
+<script>
+const mb = n => (n / 1048576) + ' MB';
+const us = v => v >= 1000 ? (v / 1000).toFixed(2) + ' ms' : v.toFixed(1) + ' µs';
+const VARIANT = {nonoverlap:'非重叠', overlap_fwd:'重叠·前向', overlap_bwd:'重叠·后向'};
+
+async function load() {
+  const [latest, ab] = await Promise.all([
+    fetch('/api/latest').then(r => r.json()),
+    fetch('/api/ab').then(r => r.json()).catch(() => []),
+  ]);
+  if (latest.error) { document.getElementById('meta').textContent = latest.error; return; }
+
+  document.getElementById('meta').textContent =
+    `run ${latest.run.run_id} · ${latest.run.created_at} · git ${(latest.run.git_sha||'').slice(0,8)} · ${latest.run.libc||''}`;
+
+  const rows = latest.rows;
+  const allPass = rows.every(r => r.correct && r.ffi_calls === 1 && r.min_us <= r.budget_us);
+  const maxSize = Math.max(...rows.map(r => r.size_bytes));
+  const oneMb = rows.find(r => r.size_bytes === 1048576 && r.variant === 'nonoverlap');
+  const big = rows.find(r => r.size_bytes === maxSize && r.variant === 'nonoverlap');
+  document.getElementById('cards').innerHTML = [
+    ['覆盖档位', new Set(rows.map(r => r.size_bytes)).size + ' 档'],
+    ['最大每批', mb(maxSize)],
+    ['1MB 最快', us(oneMb.min_us)],
+    ['100MB 最快', us(big.min_us)],
+    ['总判定', allPass ? '全部满足' : '有未满足项'],
+  ].map(([k, v]) => `<div class="card"><div class="k">${k}</div>
+     <div class="v" ${v==='全部满足'?'class="pass"':''}>${v}</div></div>`).join('');
+
+  document.getElementById('rows').innerHTML = rows.map(r => {
+    const pass = r.correct && r.ffi_calls === 1 && r.min_us <= r.budget_us;
+    return `<tr>
+      <td>${mb(r.size_bytes)}</td><td>${VARIANT[r.variant]||r.variant}</td>
+      <td>${r.iters}</td><td>${us(r.min_us)}</td><td>${us(r.median_us)}</td>
+      <td>${us(r.budget_us)}</td><td>${r.ffi_calls}</td>
+      <td class="${r.correct?'pass':'fail'}">${r.correct?'一致':'不一致'}</td>
+      <td class="${pass?'pass':'fail'}">${pass?'通过':'超预算'}</td></tr>`;
+  }).join('');
+
+  document.getElementById('ab').innerHTML = ab.map(r => `<tr>
+    <td>${r.path === 'batch' ? '整批（新）' : '逐块 8KB（旧）'}</td>
+    <td>${r.blocks}</td><td>${r.ffi_calls}</td><td>${us(r.median_us)}</td></tr>`).join('');
+}
+
+document.getElementById('rerun').onclick = async (e) => {
+  e.target.disabled = true;
+  document.getElementById('status').textContent = '基准运行中（约 5 秒）…';
+  const r = await fetch('/api/bench', {method: 'POST'});
+  if (r.ok) { document.getElementById('status').textContent = '完成'; await load(); }
+  else { document.getElementById('status').textContent = '运行失败：' + r.status; }
+  e.target.disabled = false;
+};
+load().catch(e => document.getElementById('meta').textContent = '加载失败：' + e);
+</script>
+</body>
+</html>

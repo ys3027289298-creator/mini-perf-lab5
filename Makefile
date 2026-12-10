@@ -20,10 +20,16 @@ build/$(MODE)/test_perf5: tests/test_perf5.c build/$(MODE)/perf5.o | build/$(MOD
 test: all
 	./build/$(MODE)/test_perf5
 
+pythontest: all
+	python3 tests/test_batch.py
+
 bench: all
 	python3 bench/bench.py
+
+serve: all
+	python3 server/server.py
 
 clean:
 	rm -rf build
 
-.PHONY: all test bench clean
+.PHONY: all test pythontest bench serve clean

@@ -3,3 +3,5 @@ build/
 *.so
 *.d
 __pycache__/
+bench/benchmarks.db
+bench/benchmarks.db-*
