@@ -1,0 +1,383 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>字节块快比看板 · p5compare</title>
+<style>
+  :root {
+    --bg:#f4f6fb; --card:#ffffff; --ink:#1b2433; --muted:#667085; --line:#e3e8f0;
+    --accent:#2456d6; --accent-soft:#e8efff; --ok:#12805c; --ok-soft:#e3f5ee;
+    --bad:#c62828; --bad-soft:#fdeaea; --warn:#b26a00; --warn-soft:#fff3e0;
+    --grid:#eef1f6;
+  }
+  [data-theme="dark"] {
+    --bg:#0f1420; --card:#182032; --ink:#e6ebf5; --muted:#93a0b8; --line:#28324a;
+    --accent:#7aa2ff; --accent-soft:#1d2a4a; --ok:#3ddc97; --ok-soft:#14332a;
+    --bad:#ff7a7a; --bad-soft:#3a1f24; --warn:#ffc46b; --warn-soft:#3a2c14;
+    --grid:#222c42;
+  }
+  * { box-sizing:border-box; }
+  body { margin:0; font:14px/1.55 -apple-system,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;
+         background:var(--bg); color:var(--ink); }
+  header { display:flex; align-items:center; gap:14px; padding:16px 24px; background:var(--card);
+           border-bottom:1px solid var(--line); position:sticky; top:0; z-index:5; flex-wrap:wrap; }
+  header h1 { font-size:18px; margin:0; }
+  header .sub { color:var(--muted); font-size:12.5px; }
+  .spacer { flex:1; }
+  .badge { display:inline-block; padding:2px 10px; border-radius:999px; font-size:12px;
+           background:var(--accent-soft); color:var(--accent); font-weight:600; }
+  button { font:inherit; cursor:pointer; border:1px solid var(--line); background:var(--card);
+           color:var(--ink); border-radius:8px; padding:6px 14px; }
+  button.primary { background:var(--accent); color:#fff; border-color:var(--accent); }
+  button:hover { filter:brightness(0.97); }
+  main { max-width:1280px; margin:0 auto; padding:20px 24px 60px; }
+  .grid { display:grid; gap:14px; }
+  .cards { grid-template-columns:repeat(auto-fit,minmax(190px,1fr)); margin-bottom:14px; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:14px 16px; }
+  .card .k { color:var(--muted); font-size:12.5px; }
+  .card .v { font-size:24px; font-weight:700; margin-top:4px; font-variant-numeric:tabular-nums; }
+  .card .d { font-size:12px; color:var(--muted); margin-top:2px; }
+  .panel { background:var(--card); border:1px solid var(--line); border-radius:12px;
+           padding:16px 18px; margin-bottom:14px; }
+  .panel h2 { font-size:15px; margin:0 0 12px; display:flex; align-items:center; gap:10px; flex-wrap:wrap; }
+  .tag-ok { color:var(--ok); background:var(--ok-soft); }
+  .tag-bad { color:var(--bad); background:var(--bad-soft); }
+  .tag-warn { color:var(--warn); background:var(--warn-soft); }
+  .pill { padding:2px 9px; border-radius:999px; font-size:12px; font-weight:600; }
+  table { width:100%; border-collapse:collapse; font-size:12.5px; }
+  th,td { text-align:left; padding:7px 8px; border-bottom:1px solid var(--grid); white-space:nowrap;
+          font-variant-numeric:tabular-nums; }
+  th { color:var(--muted); font-weight:600; position:sticky; top:0; background:var(--card); }
+  .tablewrap { max-height:420px; overflow:auto; }
+  .mono { font-family:ui-monospace,SFMono-Regular,Consolas,monospace; }
+  textarea { width:100%; min-height:64px; font-family:ui-monospace,Consolas,monospace; font-size:12px;
+             background:var(--bg); color:var(--ink); border:1px solid var(--line); border-radius:8px;
+             padding:8px 10px; resize:vertical; }
+  .row2 { display:grid; grid-template-columns:1fr 1fr; gap:12px; }
+  label.fld { display:block; font-size:12.5px; color:var(--muted); margin-bottom:4px; }
+  .actions { display:flex; gap:10px; align-items:center; margin-top:10px; flex-wrap:wrap; }
+  #cmpResult { margin-top:12px; font-size:13px; }
+  .muted { color:var(--muted); }
+  .clauses { display:grid; grid-template-columns:repeat(auto-fit,minmax(230px,1fr)); gap:8px; }
+  .clause { display:flex; gap:8px; align-items:flex-start; font-size:12.8px; padding:8px 10px;
+            border-radius:8px; background:var(--bg); border:1px solid var(--line); }
+  .dot { width:9px; height:9px; border-radius:50%; margin-top:5px; flex:none; }
+  .dot.pass { background:var(--ok); } .dot.fail { background:var(--bad); } .dot.unknown { background:var(--muted); }
+  #acceptOut { white-space:pre-wrap; max-height:260px; overflow:auto; background:var(--bg);
+               border:1px solid var(--line); border-radius:8px; padding:10px; font-size:12px;
+               font-family:ui-monospace,Consolas,monospace; display:none; }
+  .chart-legend { font-size:12px; color:var(--muted); display:flex; gap:16px; }
+  .swatch { display:inline-block; width:10px; height:10px; border-radius:2px; margin-right:5px; }
+  a { color:var(--accent); }
+  .refresh-note { font-size:12px; color:var(--muted); }
+</style>
+</head>
+<body>
+<header>
+  <div>
+    <h1>字节块快速比较 · 基准看板</h1>
+    <div class="sub">mini-perf-lab5 / p5cmp —— AVX-512·AVX2·字宽内核 · 整批两次封送 · SQLite 基准表</div>
+  </div>
+  <span class="badge" id="kernelBadge">内核探测中…</span>
+  <span class="spacer"></span>
+  <span class="refresh-note" id="clock"></span>
+  <button id="themeBtn" title="切换深浅色">🌓 主题</button>
+</header>
+
+<main>
+  <section class="grid cards" id="cards"></section>
+
+  <section class="panel">
+    <h2>八条验收结论
+      <span class="pill" id="acceptPill">未运行验收</span>
+      <span class="spacer" style="flex:1"></span>
+      <button class="primary" id="runAcceptBtn">运行 make accept（全量验收）</button>
+      <button id="refreshAcceptBtn">刷新结论</button>
+    </h2>
+    <div class="clauses" id="clauses"><div class="muted">加载 artifacts/compare_acceptance.json …</div></div>
+    <div id="acceptOut"></div>
+  </section>
+
+  <section class="panel">
+    <h2>1 MiB → 100 MiB 逐档时延（最近一次验收 min）
+      <span class="chart-legend">
+        <span><span class="swatch" style="background:var(--accent)"></span>端到端 min</span>
+        <span><span class="swatch" style="background:var(--warn)"></span>线性预算 40 µs/MiB</span>
+      </span>
+    </h2>
+    <div id="chart"></div>
+  </section>
+
+  <section class="panel">
+    <h2>接口实测：比较两块字节（服务端读写路径）</h2>
+    <div class="row2">
+      <div>
+        <label class="fld">A（hex，留空用示例）</label>
+        <textarea id="hexA" placeholder="例如 000102…"></textarea>
+      </div>
+      <div>
+        <label class="fld">B（hex，留空用示例）</label>
+        <textarea id="hexB" placeholder="例如 000102…"></textarea>
+      </div>
+    </div>
+    <div class="actions">
+      <button class="primary" id="cmpBtn">POST /api/compare</button>
+      <button id="sampleEqual">填入相同 256B 示例</button>
+      <button id="sampleDiff0">填入首字节不同</button>
+      <button id="sampleDiffMid">填入第 100 字节不同</button>
+      <span class="muted" id="cmpHint"></span>
+    </div>
+    <div id="cmpResult"></div>
+  </section>
+
+  <section class="panel">
+    <h2>最近批次（前端按接口看每批比了多大；5 秒自动刷新）
+      <span class="spacer" style="flex:1"></span>
+      <button id="refreshBatchesBtn">立即刷新</button>
+    </h2>
+    <div class="tablewrap">
+      <table>
+        <thead><tr>
+          <th>id</th><th>时间</th><th>来源</th><th>场景</th><th>内核</th>
+          <th>单块大小</th><th>对数</th><th>本批总字节</th>
+          <th>e2e min</th><th>e2e med</th><th>预算</th><th>FFI</th><th>封送 进/出</th>
+          <th>首差</th><th>正确</th><th>判定</th>
+        </tr></thead>
+        <tbody id="batchRows"><tr><td colspan="16" class="muted">加载中…</td></tr></tbody>
+      </table>
+    </div>
+  </section>
+
+  <section class="panel">
+    <h2>历史汇总（定时任务 bench/rollup.py 按天按批聚合，/api/history）
+      <span class="spacer" style="flex:1"></span>
+      <button id="rollupBtn">立即汇总 POST /api/rollup</button>
+    </h2>
+    <div class="tablewrap">
+      <table>
+        <thead><tr>
+          <th>日期</th><th>批次数</th><th>对数</th><th>比较总字节</th>
+          <th>通过</th><th>失败</th><th>最快 µs</th><th>中位 µs</th><th>最大中位 µs</th><th>平均单块</th>
+        </tr></thead>
+        <tbody id="rollupRows"><tr><td colspan="10" class="muted">加载中…</td></tr></tbody>
+      </table>
+    </div>
+  </section>
+</main>
+
+<script>
+const $ = s => document.querySelector(s);
+const fmtBytes = n => {
+  if (n == null) return "-";
+  if (n >= 1048576) return (n/1048576).toFixed(2) + " MiB";
+  if (n >= 1024) return (n/1024).toFixed(1) + " KiB";
+  return n + " B";
+};
+const fmtUs = u => u == null ? "-" : (u >= 1000 ? (u/1000).toFixed(3)+" ms" : u.toFixed(2)+" µs");
+const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+
+function themeInit(){
+  const saved = localStorage.getItem("p5cmp-theme");
+  const dark = saved ? saved === "dark" : matchMedia("(prefers-color-scheme: dark)").matches;
+  document.documentElement.dataset.theme = dark ? "dark" : "light";
+}
+$("#themeBtn").onclick = () => {
+  const next = document.documentElement.dataset.theme === "dark" ? "light" : "dark";
+  document.documentElement.dataset.theme = next;
+  localStorage.setItem("p5cmp-theme", next);
+  drawChart(lastPoints);
+};
+themeInit();
+
+async function getJSON(url, opts){
+  const r = await fetch(url, opts);
+  const ct = r.headers.get("content-type") || "";
+  const body = ct.includes("application/json") ? await r.json() : await r.text();
+  if (!r.ok) throw new Error((body && body.error) || ("HTTP " + r.status));
+  return body;
+}
+
+async function loadHealth(){
+  try {
+    const h = await getJSON("/api/health");
+    $("#kernelBadge").textContent = "内核：" + h.kernel + " ｜ 1MiB≤" + h.thresholds.one_mb_us + "µs";
+    const pts = (await getJSON("/api/summary")).points || [];
+    renderCards(h, pts);
+    drawChart(pts);
+  } catch(e){ $("#kernelBadge").textContent = "服务未就绪：" + e.message; }
+}
+
+function renderCards(h, pts){
+  const p1 = pts.find(p => p.size_bytes === 1<<20);
+  const p100 = pts.find(p => p.size_bytes === 100<<20);
+  const card = (k,v,d,cls) => `<div class="card"><div class="k">${k}</div>
+    <div class="v" style="${cls||""}">${v}</div><div class="d">${d||""}</div></div>`;
+  $("#cards").innerHTML =
+    card("C 内核", esc(h.kernel), "运行时分派（AVX-512/AVX2/word64）") +
+    card("1 MiB 单次最佳", p1 ? fmtUs(p1.e2e_min_us) : "—",
+         "门限 40 µs（" + (p1 ? (p1.e2e_min_us <= 40 ? "达标 ✓" : "超标") : "待验收") + "）",
+         p1 && p1.e2e_min_us <= 40 ? "color:var(--ok)" : "color:var(--bad)") +
+    card("100 MiB 单次最佳", p100 ? fmtUs(p100.e2e_min_us) : "—",
+         "门限 4 ms（" + (p100 ? (p100.e2e_min_us <= 4000 ? "达标 ✓" : "超标") : "待验收") + "）",
+         p100 && p100.e2e_min_us <= 4000 ? "color:var(--ok)" : "color:var(--bad)") +
+    card("整批封送", "2 次", "描述符一块进 / 结果一块出，底层 1 次 C 调用") +
+    card("比较期堆分配", "0", "链接期 malloc 拦截 allocs=0（test_p5cmp_alloc）") +
+    card("基准库", "SQLite", esc(h.db.split("/").pop()));
+}
+
+let lastPoints = [];
+function cssVar(name){
+  return getComputedStyle(document.documentElement).getPropertyValue(name).trim() || "#888";
+}
+function drawChart(pts){
+  lastPoints = pts || [];
+  const el = $("#chart");
+  if (!pts || !pts.length){ el.innerHTML = '<div class="muted">尚无 sweep 数据，运行 <code>make accept</code> 或 <button onclick="runAccept()">全量验收</button>。</div>'; return; }
+  // SVG 表现属性不解析 var()，这里取当前主题的计算色值（切换主题时重绘）
+  const C = { grid:cssVar("--grid"), muted:cssVar("--muted"), warn:cssVar("--warn"),
+              accent:cssVar("--accent"), bad:cssVar("--bad"), ink:cssVar("--ink") };
+  const W = 1180, rowH = 34, H = 46 + pts.length*rowH + 30;
+  const padL = 92, padR = 70, plotW = W - padL - padR;
+  // 对数坐标：10 us .. 10000 us
+  const lo = Math.log10(10), hi = Math.log10(10000);
+  const X = us => padL + (Math.log10(Math.max(us,1)) - lo) / (hi - lo) * plotW;
+  let svg = `<svg viewBox="0 0 ${W} ${H}" width="100%" role="img" aria-label="逐档时延">`;
+  [10,100,1000,10000].forEach(t => {
+    const x = X(t);
+    svg += `<line x1="${x}" y1="10" x2="${x}" y2="${H-28}" stroke="${C.grid}"/>`;
+    svg += `<text x="${x}" y="${H-12}" font-size="11" fill="${C.muted}" text-anchor="middle">${t}µs</text>`;
+  });
+  pts.forEach((p,i) => {
+    const y = 22 + i*rowH;
+    const mb = Math.round(p.size_bytes/(1<<20));
+    const bMin = p.e2e_min_us, bud = p.budget_us || (40*mb);
+    const xb = X(bud), xv = X(Math.max(bMin,1));
+    const over = bMin > bud;
+    svg += `<text x="${padL-10}" y="${y+15}" font-size="12" fill="${C.ink}" text-anchor="end">${mb} MiB</text>`;
+    svg += `<line x1="${padL}" y1="${y+10}" x2="${padL+plotW}" y2="${y+10}" stroke="${C.grid}"/>`;
+    svg += `<rect x="${xb-2}" y="${y+2}" width="4" height="20" fill="${C.warn}" rx="1"/>`;
+    svg += `<rect x="${padL}" y="${y+4}" width="${Math.max(xv-padL,2)}" height="16" rx="3"
+            fill="${over ? C.bad : C.accent}" opacity="0.9"/>`;
+    svg += `<text x="${xv+6}" y="${y+17}" font-size="11.5" fill="${over ? C.bad : C.ink}">${fmtUs(bMin)}</text>`;
+    svg += `<text x="${xb+6}" y="${y+17}" font-size="11" fill="${C.warn}">预算 ${fmtUs(bud)}</text>`;
+  });
+  svg += `</svg>`;
+  el.innerHTML = svg;
+}
+
+async function loadAcceptance(){
+  try {
+    const a = await getJSON("/api/acceptance");
+    const pill = $("#acceptPill");
+    pill.textContent = a.all_ok ? "八条全部达标 ✅" : "存在不达标 ❌";
+    pill.className = "pill " + (a.all_ok ? "tag-ok" : "tag-bad");
+    const names = {
+      "1_two_marshals":"① 整批只过两次封送", "1_ast_structure":"① AST 三段结构",
+      "2_1mb_40us":"② 1 MiB ≤ 40 µs", "3_100mb_4ms":"③ 100 MiB ≤ 4 ms",
+      "4_5_6_correct":"④⑤⑥ 一致/相同返零/首差位置", "7_no_alloc":"⑦ 比较零额外分配",
+      "8_sweep_all":"⑧ 1→100 MiB 逐档达标"
+    };
+    $("#clauses").innerHTML = Object.entries(names).map(([k,label]) => {
+      const v = a.clauses && a.clauses[k];
+      return `<div class="clause"><span class="dot ${v ? "pass" : "fail"}"></span>
+        <span>${label}：<b>${v ? "PASS" : "FAIL"}</b></span></div>`;
+    }).join("");
+  } catch(e){
+    $("#acceptPill").textContent = "尚无验收证据";
+    $("#acceptPill").className = "pill tag-warn";
+    $("#clauses").innerHTML = '<div class="muted">先在仓库执行 <code>make accept</code>，或点击右上“运行全量验收”。</div>';
+  }
+}
+
+async function loadBatches(){
+  try {
+    const {batches} = await getJSON("/api/batches?limit=60");
+    $("#batchRows").innerHTML = batches.map(b => {
+      const ok = b.ok ? '<span class="pill tag-ok">达标</span>' : '<span class="pill tag-bad">不达标</span>';
+      const corr = b.correct ? "✓" : "✗";
+      return `<tr>
+        <td>${b.id}</td><td class="muted">${esc(b.ts)}</td><td>${esc(b.source)}</td>
+        <td class="mono">${esc(b.scenario)}</td><td class="mono">${esc(b.kernel||"-")}</td>
+        <td>${fmtBytes(b.size_bytes)}</td><td>${b.pairs}</td><td>${fmtBytes(b.total_bytes)}</td>
+        <td>${fmtUs(b.e2e_min_us)}</td><td>${fmtUs(b.e2e_med_us)}</td>
+        <td>${b.budget_us==null ? "-" : fmtUs(b.budget_us)}</td>
+        <td>${b.ffi_calls??"-"}</td><td>${b.marshal_in??"-"} / ${b.marshal_out??"-"}</td>
+        <td>${b.first_diff==null ? "相同(0)" : b.first_diff}</td>
+        <td>${corr}</td><td>${ok}</td></tr>`;
+    }).join("") || '<tr><td colspan="16" class="muted">暂无批次</td></tr>';
+  } catch(e){ /* 服务未就绪 */ }
+}
+
+async function loadHistory(){
+  try {
+    const {days} = await getJSON("/api/history?days=30");
+    $("#rollupRows").innerHTML = days.map(r => `<tr>
+      <td>${esc(r.day)}</td><td>${r.batches}</td><td>${r.pairs}</td>
+      <td>${fmtBytes(r.total_bytes)}</td>
+      <td style="color:var(--ok)">${r.passed}</td><td style="color:var(--bad)">${r.failed}</td>
+      <td>${fmtUs(r.e2e_min_us)}</td><td>${fmtUs(r.e2e_med_us)}</td>
+      <td>${fmtUs(r.e2e_max_us)}</td><td>${fmtBytes(Math.round(r.avg_size_bytes||0))}</td></tr>`
+    ).join("") || '<tr><td colspan="10" class="muted">尚无汇总，点击“立即汇总”或等定时任务</td></tr>';
+  } catch(e){}
+}
+
+// ---- 交互比较 ----
+function sampleBytes(kind){
+  const n = 256;
+  const a = new Uint8Array(n);
+  for (let i=0;i<n;i++) a[i] = (i*37+11) & 255;
+  const b = new Uint8Array(a);
+  if (kind === "diff0") b[0] ^= 1;
+  if (kind === "diffMid") b[100] ^= 0x5a;
+  const hex = u => Array.from(u).map(x => x.toString(16).padStart(2,"0")).join("");
+  $("#hexA").value = hex(a);
+  $("#hexB").value = hex(b);
+}
+$("#sampleEqual").onclick = () => sampleBytes("equal");
+$("#sampleDiff0").onclick = () => sampleBytes("diff0");
+$("#sampleDiffMid").onclick = () => sampleBytes("diffMid");
+$("#cmpBtn").onclick = async () => {
+  let ha = $("#hexA").value.trim(), hb = $("#hexB").value.trim();
+  if (!ha || !hb){ sampleBytes("equal"); ha = $("#hexA").value; hb = $("#hexB").value; }
+  const out = $("#cmpResult");
+  out.innerHTML = '<span class="muted">请求中…</span>';
+  try {
+    const r = await getJSON("/api/compare", {method:"POST", headers:{"Content-Type":"application/json"},
+      body: JSON.stringify({a_hex:ha, b_hex:hb})});
+    out.innerHTML = `<div class="clause">
+      <div class="clause"><span class="dot ${r.equal?"pass":"fail"}"></span><span>
+      结论：<b>${r.equal ? "两块相同（返回 0）" : "不同，首差位置 = " + r.first_diff + "（code=" + r.code + "）"}</b><br>
+      大小 ${fmtBytes(r.size)} ｜ 耗时 <b>${r.elapsed_us.toFixed(2)} µs</b> ｜ 预算 ${r.budget_us} µs ｜
+      内核 ${esc(r.kernel)} ｜ 落库 id=${r.id} ｜ 判定 <b style="color:${r.ok?"var(--ok)":"var(--bad)"}">${r.ok?"达标":"超预算"}</b>
+      ${r.oracle_ok ? "｜小载荷已过逐字节 oracle ✓" : ""}</span></div></div>`;
+    loadBatches(); loadHealth();
+  } catch(e){ out.innerHTML = '<span style="color:var(--bad)">请求失败：'+esc(e.message)+'</span>'; }
+};
+
+$("#refreshBatchesBtn").onclick = loadBatches;
+$("#refreshAcceptBtn").onclick = loadAcceptance;
+$("#rollupBtn").onclick = async () => {
+  try { await getJSON("/api/rollup", {method:"POST"}); await loadHistory(); await loadBatches(); }
+  catch(e){ alert("汇总失败：" + e.message); }
+};
+$("#runAcceptBtn").onclick = async () => {
+  const btn = $("#runAcceptBtn"), out = $("#acceptOut");
+  btn.disabled = true; btn.textContent = "验收运行中（约 10–60 秒）…";
+  out.style.display = "block"; out.textContent = "正在运行 bench/bench_compare.py …\n";
+  try {
+    const r = await getJSON("/api/accept", {method:"POST"});
+    out.textContent = (r.tail || "") + "\n[returncode=" + r.returncode + "]";
+    await loadAcceptance(); await loadHealth(); await loadBatches(); await loadHistory();
+  } catch(e){ out.textContent = "触发失败：" + e.message; }
+  finally { btn.disabled = false; btn.textContent = "运行 make accept（全量验收）"; }
+};
+window.runAccept = () => $("#runAcceptBtn").click();
+
+function tickClock(){ $("#clock").textContent = new Date().toLocaleString("zh-CN"); }
+tickClock(); setInterval(tickClock, 1000);
+loadHealth(); loadAcceptance(); loadBatches(); loadHistory();
+setInterval(() => { loadBatches(); loadHistory(); }, 5000);
+</script>
+</body>
+</html>

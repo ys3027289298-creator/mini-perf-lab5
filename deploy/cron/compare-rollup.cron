@@ -1,0 +1,10 @@
+# 字节块比较基准的定时按批汇总（由 coding-feedback 任务族约定）。
+#
+# 安装：crontab -e 后粘贴下面两行之一（把 /home/ys/feedback/uidreczz28joaQyBOdH
+# 换成本仓库实际路径）。脚本幂等，可安全重复执行。
+#
+# 每小时第 7 分钟汇总一次（避开整点高峰）：
+7 * * * * cd /home/ys/feedback/uidreczz28joaQyBOdH && /usr/bin/python3 bench/rollup.py >> artifacts/rollup.log 2>&1
+#
+# 每天 00:17 再做一次全天汇总：
+17 0 * * * cd /home/ys/feedback/uidreczz28joaQyBOdH && /usr/bin/python3 bench/rollup.py >> artifacts/rollup.log 2>&1

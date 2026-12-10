@@ -122,4 +122,29 @@ int    p5_vec_get(const p5_vec *v, size_t i, int *out);
 size_t p5_vec_reserve(p5_vec *v, size_t cap);
 void   p5_vec_reverse(p5_vec *v);
 
+/* ================= 字节块快速比较（服务端读写路径） =================
+ *
+ * 旧 p5_compare 是逐字节循环（-O2 下也不会向量化早退循环），1 MiB 相同块
+ * 在本机约 0.21 ms；本小节是字宽/SIMD 流式首差内核：
+ *   - 只把每块数据顺序走一遍，比较途中零堆分配、零临时缓冲；
+ *   - 严格不越界：SIMD 只处理整宽块，尾部交有界标量内核；
+ *   - 返回“第一处不同的位置”，与逐字节 oracle 逐位一致。
+ *
+ * 返回口径（任务书两条同时满足）：
+ *   p5_cmp_code / p5_cmp_batch 的 code：两块相同返回 0；
+ *   第一处不同在 0-based 位置 i 时返回 (long)i + 1（位置 0 的差异返回 1）。
+ *   p5_cmp_first：相同返回 (size_t)-1，否则返回 0-based 下标。
+ *   p5_compare_fast：memcmp 式符号（与旧 p5_compare 一致），first 可空。
+ */
+const char *p5_cmp_kernel(void);
+size_t      p5_cmp_first(const void *a, const void *b, size_t n);
+long        p5_cmp_code(const void *a, const void *b, size_t n);
+int         p5_compare_fast(const void *a, const void *b, size_t n, size_t *first);
+
+/* 整批 m 对块一次 C 调用：aa/bb 为指针数组，lens 为每对长度
+ * （约定同一对内两块等长），codes 写 p5_cmp_code 口径结果。
+ * 返回全部对的长度之和（本批比较覆盖的总字节）。零分配。 */
+size_t      p5_cmp_batch(const void *const *aa, const void *const *bb,
+                         const size_t *lens, size_t m, long *codes);
+
 #endif
