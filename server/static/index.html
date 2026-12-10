@@ -1,0 +1,181 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>p5_deque 批量弹出 · 基准台</title>
+<style>
+  :root {
+    --bg: #0f1115; --panel: #171a21; --line: #262b36; --text: #e6e9ef;
+    --muted: #8b93a7; --ok: #3ecf8e; --bad: #ff6b6b; --accent: #6aa8ff;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text);
+         font: 14px/1.5 ui-sans-serif, system-ui, "Noto Sans SC", sans-serif; }
+  header { padding: 20px 28px; border-bottom: 1px solid var(--line); }
+  h1 { margin: 0 0 4px; font-size: 18px; font-weight: 600; }
+  .sub { color: var(--muted); font-size: 13px; }
+  main { padding: 20px 28px 60px; max-width: 1080px; }
+  section { background: var(--panel); border: 1px solid var(--line);
+            border-radius: 10px; padding: 16px 18px; margin-bottom: 18px; }
+  h2 { font-size: 14px; font-weight: 600; margin: 0 0 12px; color: var(--muted); }
+  .row { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
+  button { background: #202634; color: var(--text); border: 1px solid var(--line);
+           border-radius: 8px; padding: 8px 14px; cursor: pointer; font-size: 13px; }
+  button:hover { border-color: var(--accent); }
+  button:disabled { opacity: .5; cursor: progress; }
+  input { background: #0f131b; color: var(--text); border: 1px solid var(--line);
+          border-radius: 8px; padding: 7px 10px; width: 140px; }
+  .bar { height: 8px; background: #0f131b; border-radius: 6px; overflow: hidden;
+         margin: 12px 0 6px; }
+  .bar > i { display: block; height: 100%; width: 0; background: var(--accent);
+             transition: width .25s ease; }
+  .badge { display: inline-block; padding: 2px 8px; border-radius: 999px;
+           font-size: 12px; border: 1px solid var(--line); }
+  .badge.ok { color: var(--ok); border-color: rgba(62,207,142,.4);
+              background: rgba(62,207,142,.08); }
+  .badge.bad { color: var(--bad); border-color: rgba(255,107,107,.4);
+               background: rgba(255,107,107,.08); }
+  table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+  th, td { text-align: right; padding: 7px 10px; border-bottom: 1px solid var(--line);
+           font-size: 13px; }
+  th:first-child, td:first-child { text-align: left; }
+  th { color: var(--muted); font-weight: 500; }
+  .muted { color: var(--muted); font-size: 12px; }
+  .kpis { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; }
+  .kpi { background: #12161e; border: 1px solid var(--line); border-radius: 8px;
+         padding: 10px 12px; }
+  .kpi b { display: block; font-size: 18px; font-weight: 600; }
+  .kpi span { color: var(--muted); font-size: 12px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>p5_deque · 队列批量弹出</h1>
+  <div class="sub">入队后整批弹空，回写 SQLite；服务端一次 FFI 进入 C，C 内按 8 KiB 窗口循环。</div>
+</header>
+<main>
+  <section>
+    <h2>跑一批</h2>
+    <div class="row">
+      <button data-n="10000">弹 1 万</button>
+      <button data-n="100000">弹 10 万</button>
+      <button data-n="1000000">弹 100 万</button>
+      <button data-n="10000000">弹 1000 万</button>
+      <input id="custom" type="number" min="1" placeholder="自定义 n">
+      <button id="go">入队并弹空</button>
+    </div>
+    <div class="bar"><i id="progress"></i></div>
+    <div id="runmsg" class="muted">等待运行…</div>
+  </section>
+
+  <section>
+    <h2>最近一次</h2>
+    <div class="kpis" id="kpis"></div>
+    <div class="row" style="margin-top:12px" id="badges"></div>
+  </section>
+
+  <section>
+    <h2>基准表 queue_pop（最近 20 条）</h2>
+    <table>
+      <thead><tr><th>时间</th><th>n</th><th>路径</th><th>耗时 (µs)</th>
+        <th>门限 (µs)</th><th>结果</th><th>备注</th></tr></thead>
+      <tbody id="rows"></tbody>
+    </table>
+    <div class="muted" id="stats" style="margin-top:10px"></div>
+  </section>
+</main>
+<script>
+const LIMITS = {10000: 3.2, 100000: 32, 1000000: 320, 10000000: 3200};
+const $ = (s) => document.querySelector(s);
+
+function fmt(x, digits = 1) {
+  if (x === null || x === undefined) return "—";
+  return Number(x).toLocaleString(undefined, {maximumFractionDigits: digits});
+}
+
+async function run(n) {
+  const buttons = document.querySelectorAll("button");
+  buttons.forEach(b => b.disabled = true);
+  const bar = $("#progress");
+  bar.style.width = "4%";
+  $("#runmsg").textContent = `入队 ${fmt(n, 0)} 个并整批弹空…`;
+  const t0 = performance.now();
+  let tick = setInterval(() => {
+    const pct = Math.min(92, 4 + (performance.now() - t0) / 120);
+    bar.style.width = pct + "%";
+  }, 120);
+  try {
+    const res = await fetch("/api/run", {
+      method: "POST", headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({n: n}),
+    });
+    const data = await res.json();
+    clearInterval(tick);
+    bar.style.width = "100%";
+    if (!res.ok) {
+      $("#runmsg").textContent = "失败：" + (data.error || res.status);
+      return;
+    }
+    $("#runmsg").textContent =
+      `弹出 ${fmt(data.popped, 0)} 个，耗时 ${fmt(data.pop_us, 1)} µs` +
+      `（${fmt(data.per_elem_ns, 3)} ns/元素），封送 ${data.ffi_calls} 次；` +
+      `入队 ${fmt(data.enqueue_ms, 1)} ms。`;
+    renderLast(data);
+    loadRows();
+  } catch (e) {
+    clearInterval(tick);
+    $("#runmsg").textContent = "请求出错：" + e;
+  } finally {
+    buttons.forEach(b => b.disabled = false);
+  }
+}
+
+function renderLast(d) {
+  $("#kpis").innerHTML = `
+    <div class="kpi"><span>规模 n</span><b>${fmt(d.n, 0)}</b></div>
+    <div class="kpi"><span>弹空用时</span><b>${fmt(d.pop_us, 1)} µs</b></div>
+    <div class="kpi"><span>单元素</span><b>${fmt(d.per_elem_ns, 3)} ns</b></div>
+    <div class="kpi"><span>FFI 进入</span><b>${d.ffi_calls}</b></div>`;
+  const limit = LIMITS[d.n];
+  const within = limit === undefined ? null : d.pop_us <= limit;
+  const badge = (ok, text) =>
+    `<span class="badge ${ok ? "ok" : "bad"}">${text}</span>`;
+  let html = "";
+  if (within !== null) html += badge(within, `时限 ${limit} µs：${within ? "达标" : "超标"}`);
+  html += badge(d.order_ok, `顺序与推入一致：${d.order_ok ? "是" : "否"}`);
+  html += badge(d.empty_fails, `弹空返回失败：${d.empty_fails ? "是" : "否"}`);
+  const extraRatio = 8192 / (d.cap * 4);
+  html += badge(extraRatio <= 0.2, `额外内存 ${fmt(extraRatio * 100, 2)}% ≤ 20%`);
+  $("#badges").innerHTML = html;
+}
+
+async function loadRows() {
+  const res = await fetch("/api/pops?limit=20");
+  const data = await res.json();
+  $("#rows").innerHTML = data.rows.map(r => `
+    <tr>
+      <td class="muted">${(r.ts || "").replace("T", " ").slice(0, 19)}</td>
+      <td>${fmt(r.n, 0)}</td>
+      <td>${r.mode}</td>
+      <td>${fmt(r.best_us, 1)}</td>
+      <td>${fmt(r.limit_us, 1)}</td>
+      <td><span class="badge ${r.passed ? "ok" : "bad"}">${r.passed ? "达标" : "未达标"}</span></td>
+      <td class="muted" style="text-align:left">${r.note || ""}</td>
+    </tr>`).join("");
+  const s = data.stats || {};
+  $("#stats").textContent =
+    `累计 ${fmt(s.runs, 0)} 次运行、${fmt(s.total_elements, 0)} 个元素；` +
+    `最大规模 ${fmt(s.max_n, 0)}；最小耗时 ${fmt(s.min_us, 2)} µs。`;
+}
+
+document.querySelectorAll("button[data-n]").forEach(b =>
+  b.addEventListener("click", () => run(Number(b.dataset.n))));
+$("#go").addEventListener("click", () => {
+  const n = Number($("#custom").value || 1000000);
+  if (n > 0) run(n);
+});
+loadRows();
+setInterval(loadRows, 5000);
+</script>
+</body>
+</html>
