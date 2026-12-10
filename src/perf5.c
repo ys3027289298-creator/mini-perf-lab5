@@ -140,11 +140,170 @@ void p5_bits_init(p5_bits *b, void *mem, size_t nbits) {
     for (size_t i = 0; i < (nbits + 7) / 8; i++) b->bm[i] = 0;
 }
 void p5_bits_set(p5_bits *b, size_t i) { if (i < b->nbits) b->bm[i / 8] |= (unsigned char)(1u << (i % 8)); }
+size_t p5_bits_count(const p5_bits *b);  /* 走分组统计，定义在下方 */
+
+/* ================= 位统计：128 位一组 ================= */
+/*
+ * 旧的逐位循环每 bit 一次取字节 + 移位 + 判断，一千万位要几毫秒。
+ * 这里改成按 16 字节（128 位）分组，每组两点：
+ *   1) 用 __builtin_popcountll 一次数 64 位（GCC 会发 popcnt 指令）；
+ *   2) 运行时探测到 AVX-512 VPOPCNTDQ 时一次数 512 位（8 个 64 位字），
+ *      4 组一起算，每轮 64 字节。
+ * 两条路径都不分配内存，位数与时长线性，无 O(N²)。
+ * 尾部不足 128 位的组按有效位统计（多读的位会被掩掉，绝不越过缓冲）。
+ */
+
+#if defined(__x86_64__) || defined(__i386__)
+#define P5_X86 1
+#include <immintrin.h>
+#endif
+
+static inline uint64_t p5_load64(const unsigned char *p) {
+    uint64_t v;
+    memcpy(&v, p, sizeof v);
+    return v;
+}
+
+static inline unsigned p5_pop64(uint64_t v) {
+#if defined(__GNUC__) || defined(__clang__)
+    return (unsigned)__builtin_popcountll(v);
+#else
+    v = v - ((v >> 1) & 0x5555555555555555ull);
+    v = (v & 0x3333333333333333ull) + ((v >> 2) & 0x3333333333333333ull);
+    v = (v + (v >> 4)) & 0x0F0F0F0F0F0F0F0Full;
+    return (unsigned)((v * 0x0101010101010101ull) >> 56);
+#endif
+}
+
+/* 每组的置位数：只用 GOT 读，不分配。 */
+static inline size_t p5_groups_swar(const unsigned char *p, size_t groups,
+                                    uint32_t *out, size_t out_cap) {
+    size_t total = 0;
+    for (size_t g = 0; g < groups; g++, p += 16) {
+        unsigned c = p5_pop64(p5_load64(p)) + p5_pop64(p5_load64(p + 8));
+        if (out && g < out_cap) out[g] = c;
+        total += c;
+    }
+    return total;
+}
+
+#if defined(P5_X86)
+#define P5_TARGET_AVX512 __attribute__((target("avx512f,avx512vpopcntdq")))
+P5_TARGET_AVX512
+static size_t p5_groups_avx512(const unsigned char *p, size_t groups,
+                               uint32_t *out, size_t out_cap) {
+    size_t g = 0, total = 0;
+    __m512i acc = _mm512_setzero_si512();
+    for (; g + 4 <= groups; g += 4, p += 64) {
+        __m512i c = _mm512_popcnt_epi64(_mm512_loadu_si512((const void *)p));
+        if (out) {
+            uint64_t lanes[8];
+            _mm512_storeu_si512((void *)lanes, c);
+            uint32_t c0 = (uint32_t)(lanes[0] + lanes[1]);
+            uint32_t c1 = (uint32_t)(lanes[2] + lanes[3]);
+            uint32_t c2 = (uint32_t)(lanes[4] + lanes[5]);
+            uint32_t c3 = (uint32_t)(lanes[6] + lanes[7]);
+            if (g + 0 < out_cap) out[g + 0] = c0;
+            if (g + 1 < out_cap) out[g + 1] = c1;
+            if (g + 2 < out_cap) out[g + 2] = c2;
+            if (g + 3 < out_cap) out[g + 3] = c3;
+            total += (size_t)c0 + c1 + c2 + c3;
+        } else {
+            acc = _mm512_add_epi64(acc, c);
+        }
+    }
+    if (!out) {
+        uint64_t lanes[8];
+        _mm512_storeu_si512((void *)lanes, acc);
+        for (int k = 0; k < 8; k++) total += (size_t)lanes[k];
+    }
+    for (; g < groups; g++, p += 16) {
+        unsigned c = p5_pop64(p5_load64(p)) + p5_pop64(p5_load64(p + 8));
+        if (out && g < out_cap) out[g] = c;
+        total += c;
+    }
+    return total;
+}
+#endif
+
+static int p5_avx512_ok(void) {
+#if defined(P5_X86) && (defined(__GNUC__) || defined(__clang__))
+    static int cached = -1;
+    if (cached < 0) {
+        __builtin_cpu_init();
+        cached = __builtin_cpu_supports("avx512f") &&
+                 __builtin_cpu_supports("avx512vpopcntdq") ? 1 : 0;
+    }
+    return cached;
+#else
+    return 0;
+#endif
+}
+
+const char *p5_bits_popcount_backend(void) {
+#if defined(P5_X86)
+    if (p5_avx512_ok()) return "avx512";
+    return "popcnt";
+#else
+    return "swar";
+#endif
+}
+
+/* 一组 128 位的置位数。target_clones 让 GCC 在加载时按 CPU 选出 popcnt 版本，
+   单次调用没有运行时分支。 */
+#if defined(P5_X86) && defined(__GNUC__) && !defined(__clang__)
+__attribute__((target_clones("popcnt", "default"), noinline))
+#endif
+unsigned p5_bits_count_one(const void *group16) {
+    const unsigned char *p = (const unsigned char *)group16;
+    return p5_pop64(p5_load64(p)) + p5_pop64(p5_load64(p + 8));
+}
+
+size_t p5_bits_count_groups(const void *bits, size_t nbits,
+                            uint32_t *out, size_t out_cap) {
+    if (!bits || nbits == 0) return 0;
+    const unsigned char *p = (const unsigned char *)bits;
+    size_t groups = nbits / 128;
+    size_t total = 0;
+#if defined(P5_X86)
+    if (p5_avx512_ok())
+        total = p5_groups_avx512(p, groups, out, out_cap);
+    else
+#endif
+        total = p5_groups_swar(p, groups, out, out_cap);
+
+    /* 尾部不足 128 位：按有效位统计，不越过缓冲末尾 */
+    size_t rem = nbits % 128;
+    if (rem) {
+        size_t tail_bytes = (rem + 7) / 8;
+        unsigned char tail[16];
+        memset(tail, 0, sizeof tail);
+        memcpy(tail, p + groups * 16, tail_bytes);
+        unsigned last_bits = (unsigned)(rem % 8);
+        if (last_bits) tail[tail_bytes - 1] &= (unsigned char)((1u << last_bits) - 1u);
+        unsigned c = p5_pop64(p5_load64(tail)) + p5_pop64(p5_load64(tail + 8));
+        if (out && groups < out_cap) out[groups] = c;
+        total += c;
+    }
+    return total;
+}
+
+size_t p5_bits_count_fast(const void *bits, size_t nbits) {
+    return p5_bits_count_groups(bits, nbits, NULL, 0);
+}
+
 size_t p5_bits_count(const p5_bits *b) {
+    /* 语义不变：数 nbits 位内多少个 1；实现换成 128 位一组的分组统计 */
+    return p5_bits_count_fast(b ? b->bm : 0, b ? b->nbits : 0);
+}
+
+size_t p5_bits_count_slow(const void *bits, size_t nbits) {
+    const unsigned char *p = (const unsigned char *)bits;
     size_t c = 0;
-    for (size_t i = 0; i < b->nbits; i++) if (b->bm[i / 8] & (1u << (i % 8))) c++;
+    for (size_t i = 0; i < nbits; i++) if (p[i / 8] & (1u << (i % 8))) c++;
     return c;
 }
+
 
 /* 矩阵乘：按最差的内存访问顺序，每次重算下标 */
 void p5_matmul(const double *a, const double *b, double *c, size_t n) {

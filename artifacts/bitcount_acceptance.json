@@ -1,0 +1,317 @@
+{
+  "task": "mini-perf-lab5 bitcount (128-bit groups) acceptance",
+  "generated_at": "2026-12-11T05:11:42+0800",
+  "python": "3.12.3",
+  "platform": "Linux-6.18.33.2-microsoft-standard-WSL2-x86_64-with-glibc2.39",
+  "backend": "avx512",
+  "lib": "/home/ys/feedback/uidreczz28jtVdXdtEL/build/plain/libperf5.so",
+  "limits": {
+    "ns_per_group": 3.0,
+    "bits_10m_ms": 3.0,
+    "min_speedup": 100.0
+  },
+  "checks": [
+    {
+      "id": "C1",
+      "name": "整批只封送两次 n=10000",
+      "ok": true,
+      "detail": "进入 C 次数 count=1 groups=1（每批合计两次封送）"
+    },
+    {
+      "id": "C2",
+      "name": "每组 ≤ 3 ns（整批摊薄）n=10000",
+      "ok": true,
+      "detail": "count=0.1331 ns/组  count_groups=0.4323 ns/组（含封送）"
+    },
+    {
+      "id": "C4",
+      "name": "≥ 100 倍 n=10000",
+      "ok": true,
+      "detail": "180314.8×（对题述 24 us/组）"
+    },
+    {
+      "id": "C6",
+      "name": "全零返回 0 n=10000",
+      "ok": true,
+      "detail": "全零位图 -> 0"
+    },
+    {
+      "id": "C5",
+      "name": "全 1 返回位数本身 n=10000",
+      "ok": true,
+      "detail": "全 1 位图 -> 1280000（位数 1280000）"
+    },
+    {
+      "id": "C7",
+      "name": "逐档放大达标 n=10000",
+      "ok": true,
+      "detail": "正确=True 明细=True 封送=1 ns/组=0.1331 提速=180315x"
+    },
+    {
+      "id": "C1",
+      "name": "整批只封送两次 n=100000",
+      "ok": true,
+      "detail": "进入 C 次数 count=1 groups=1（每批合计两次封送）"
+    },
+    {
+      "id": "C2",
+      "name": "每组 ≤ 3 ns（整批摊薄）n=100000",
+      "ok": true,
+      "detail": "count=0.1123 ns/组  count_groups=0.3928 ns/组（含封送）"
+    },
+    {
+      "id": "C4",
+      "name": "≥ 100 倍 n=100000",
+      "ok": true,
+      "detail": "213694.4×（对题述 24 us/组）"
+    },
+    {
+      "id": "C6",
+      "name": "全零返回 0 n=100000",
+      "ok": true,
+      "detail": "全零位图 -> 0"
+    },
+    {
+      "id": "C5",
+      "name": "全 1 返回位数本身 n=100000",
+      "ok": true,
+      "detail": "全 1 位图 -> 12800000（位数 12800000）"
+    },
+    {
+      "id": "C7",
+      "name": "逐档放大达标 n=100000",
+      "ok": true,
+      "detail": "正确=True 明细=True 封送=1 ns/组=0.1123 提速=213694x"
+    },
+    {
+      "id": "C1",
+      "name": "整批只封送两次 n=1000000",
+      "ok": true,
+      "detail": "进入 C 次数 count=1 groups=1（每批合计两次封送）"
+    },
+    {
+      "id": "C2",
+      "name": "每组 ≤ 3 ns（整批摊薄）n=1000000",
+      "ok": true,
+      "detail": "count=0.1629 ns/组  count_groups=0.4038 ns/组（含封送）"
+    },
+    {
+      "id": "C4",
+      "name": "≥ 100 倍 n=1000000",
+      "ok": true,
+      "detail": "147326.9×（对题述 24 us/组）"
+    },
+    {
+      "id": "C6",
+      "name": "全零返回 0 n=1000000",
+      "ok": true,
+      "detail": "全零位图 -> 0"
+    },
+    {
+      "id": "C5",
+      "name": "全 1 返回位数本身 n=1000000",
+      "ok": true,
+      "detail": "全 1 位图 -> 128000000（位数 128000000）"
+    },
+    {
+      "id": "C7",
+      "name": "逐档放大达标 n=1000000",
+      "ok": true,
+      "detail": "正确=True 明细=True 封送=1 ns/组=0.1629 提速=147327x"
+    },
+    {
+      "id": "C1",
+      "name": "整批只封送两次 n=10000000",
+      "ok": true,
+      "detail": "进入 C 次数 count=1 groups=1（每批合计两次封送）"
+    },
+    {
+      "id": "C2",
+      "name": "每组 ≤ 3 ns（整批摊薄）n=10000000",
+      "ok": true,
+      "detail": "count=0.5521 ns/组  count_groups=0.9616 ns/组（含封送）"
+    },
+    {
+      "id": "C4",
+      "name": "≥ 100 倍 n=10000000",
+      "ok": true,
+      "detail": "43469.4×（对题述 24 us/组）"
+    },
+    {
+      "id": "C6",
+      "name": "全零返回 0 n=10000000",
+      "ok": true,
+      "detail": "全零位图 -> 0"
+    },
+    {
+      "id": "C5",
+      "name": "全 1 返回位数本身 n=10000000",
+      "ok": true,
+      "detail": "全 1 位图 -> 1280000000（位数 1280000000）"
+    },
+    {
+      "id": "C7",
+      "name": "逐档放大达标 n=10000000",
+      "ok": true,
+      "detail": "正确=True 明细=True 封送=1 ns/组=0.5521 提速=43469x"
+    },
+    {
+      "id": "C1",
+      "name": "整批只封送两次 n=78125",
+      "ok": true,
+      "detail": "进入 C 次数 count=1 groups=1（每批合计两次封送）"
+    },
+    {
+      "id": "C2",
+      "name": "每组 ≤ 3 ns（整批摊薄）n=78125",
+      "ok": true,
+      "detail": "count=0.1169 ns/组  count_groups=0.4128 ns/组（含封送）"
+    },
+    {
+      "id": "C3",
+      "name": "一千万位 ≤ 3 ms",
+      "ok": true,
+      "detail": "0.0091 ms / 限 3.0 ms（余量 329x）"
+    },
+    {
+      "id": "C3",
+      "name": "一千万位（带每组明细）≤ 3 ms",
+      "ok": true,
+      "detail": "0.0323 ms / 限 3.0 ms"
+    },
+    {
+      "id": "C4",
+      "name": "≥ 100 倍 n=78125",
+      "ok": true,
+      "detail": "205344.3×（对题述 24 us/组）"
+    },
+    {
+      "id": "C6",
+      "name": "全零返回 0 n=78125",
+      "ok": true,
+      "detail": "全零位图 -> 0"
+    },
+    {
+      "id": "C5",
+      "name": "全 1 返回位数本身 n=78125",
+      "ok": true,
+      "detail": "全 1 位图 -> 10000000（位数 10000000）"
+    },
+    {
+      "id": "C7",
+      "name": "逐档放大达标 n=78125",
+      "ok": true,
+      "detail": "正确=True 明细=True 封送=1 ns/组=0.1169 提速=205344x"
+    },
+    {
+      "id": "C3",
+      "name": "汇总：一千万位 ≤ 3 ms",
+      "ok": true,
+      "detail": "0.0091 ms"
+    },
+    {
+      "id": "C4",
+      "name": "汇总：≥ 100 倍",
+      "ok": true,
+      "detail": "205344.3×"
+    }
+  ],
+  "tiers": [
+    {
+      "groups": 10000,
+      "nbits": 1280000,
+      "bitmap_bytes": 160000,
+      "total": 639363,
+      "oracle": 639363,
+      "correct_total": true,
+      "correct_detail": true,
+      "marshal_crossings": 2,
+      "ffi_calls_count": 1,
+      "ffi_calls_count_groups": 1,
+      "count_ms": 0.001331,
+      "count_groups_ms": 0.004323,
+      "ns_per_group_total": 0.133101,
+      "ns_per_group_detail": 0.4323,
+      "speedup_vs_24us": 180314.8,
+      "oracle_s": 0.0002,
+      "db_id": 1
+    },
+    {
+      "groups": 100000,
+      "nbits": 12800000,
+      "bitmap_bytes": 1600000,
+      "total": 6393627,
+      "oracle": 6393627,
+      "correct_total": true,
+      "correct_detail": true,
+      "marshal_crossings": 2,
+      "ffi_calls_count": 1,
+      "ffi_calls_count_groups": 1,
+      "count_ms": 0.011231,
+      "count_groups_ms": 0.039282,
+      "ns_per_group_total": 0.11231,
+      "ns_per_group_detail": 0.39282,
+      "speedup_vs_24us": 213694.4,
+      "oracle_s": 0.0026,
+      "db_id": 2
+    },
+    {
+      "groups": 1000000,
+      "nbits": 128000000,
+      "bitmap_bytes": 16000000,
+      "total": 63936255,
+      "oracle": 63936255,
+      "correct_total": true,
+      "correct_detail": true,
+      "marshal_crossings": 2,
+      "ffi_calls_count": 1,
+      "ffi_calls_count_groups": 1,
+      "count_ms": 0.162903,
+      "count_groups_ms": 0.403831,
+      "ns_per_group_total": 0.162903,
+      "ns_per_group_detail": 0.403831,
+      "speedup_vs_24us": 147326.9,
+      "oracle_s": 0.2829,
+      "db_id": 3
+    },
+    {
+      "groups": 10000000,
+      "nbits": 1280000000,
+      "bitmap_bytes": 160000000,
+      "total": 639362550,
+      "oracle": 639362550,
+      "correct_total": true,
+      "correct_detail": true,
+      "marshal_crossings": 2,
+      "ffi_calls_count": 1,
+      "ffi_calls_count_groups": 1,
+      "count_ms": 5.521119,
+      "count_groups_ms": 9.615824,
+      "ns_per_group_total": 0.552112,
+      "ns_per_group_detail": 0.961582,
+      "speedup_vs_24us": 43469.4,
+      "oracle_s": 6.0068,
+      "db_id": 4
+    },
+    {
+      "groups": 78125,
+      "nbits": 10000000,
+      "bitmap_bytes": 1250000,
+      "total": 4995017,
+      "oracle": 4995017,
+      "correct_total": true,
+      "correct_detail": true,
+      "marshal_crossings": 2,
+      "ffi_calls_count": 1,
+      "ffi_calls_count_groups": 1,
+      "count_ms": 0.009131,
+      "count_groups_ms": 0.032253,
+      "ns_per_group_total": 0.116877,
+      "ns_per_group_detail": 0.412839,
+      "speedup_vs_24us": 205344.3,
+      "oracle_s": 0.0016,
+      "db_id": 5
+    }
+  ],
+  "all_passed": true
+}

@@ -1,0 +1,170 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>容量核对 · 位统计（128 位一组）</title>
+<style>
+  :root {
+    --bg: #0f1216; --panel: #171b22; --line: #262c36; --ink: #e6e9ef;
+    --muted: #8b94a3; --accent: #6ea8fe; --ok: #4ade80; --warn: #fbbf24; --bad: #f87171;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--ink);
+         font: 14px/1.5 system-ui, "Segoe UI", "Noto Sans CJK SC", sans-serif; }
+  header { padding: 20px 28px; border-bottom: 1px solid var(--line);
+           display: flex; align-items: baseline; gap: 16px; flex-wrap: wrap; }
+  h1 { font-size: 18px; margin: 0; font-weight: 600; }
+  .muted { color: var(--muted); }
+  main { padding: 20px 28px; display: grid; gap: 20px; }
+  .cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 12px; }
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 14px 16px; }
+  .card .k { color: var(--muted); font-size: 12px; }
+  .card .v { font-size: 22px; font-weight: 600; margin-top: 4px; font-variant-numeric: tabular-nums; }
+  section { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 16px; }
+  section h2 { font-size: 14px; margin: 0 0 12px; font-weight: 600; }
+  .controls { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-bottom: 12px; }
+  input[type=number] { width: 140px; background: #0d1014; color: var(--ink);
+        border: 1px solid var(--line); border-radius: 6px; padding: 6px 8px; }
+  select { background: #0d1014; color: var(--ink); border: 1px solid var(--line);
+           border-radius: 6px; padding: 6px 8px; }
+  button { background: #1d2530; color: var(--ink); border: 1px solid var(--line);
+           border-radius: 6px; padding: 6px 12px; cursor: pointer; }
+  button:hover { border-color: var(--accent); }
+  table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+  th, td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--line); font-size: 13px; }
+  th { color: var(--muted); font-weight: 500; white-space: nowrap; }
+  .ok { color: var(--ok); } .warn { color: var(--warn); } .bad { color: var(--bad); }
+  .pill { padding: 1px 8px; border-radius: 999px; font-size: 12px; border: 1px solid var(--line); }
+  .scroll { max-height: 420px; overflow: auto; }
+  .num { text-align: right; }
+  code { background: #0d1014; border: 1px solid var(--line); border-radius: 4px; padding: 0 4px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>容量核对 · 位统计</h1>
+  <span class="muted">服务端容量核对路径使用 128 位一组的分组置位统计（C + AVX-512/popcnt）</span>
+  <span id="backend" class="pill muted">后端 —</span>
+</header>
+<main>
+  <div class="cards" id="cards"></div>
+
+  <section>
+    <h2>核对一批容量</h2>
+    <div class="controls">
+      <label class="muted">组数（每组 128 位）</label>
+      <input id="groups" type="number" value="10000" min="1" step="1000">
+      <label class="muted">图样</label>
+      <select id="kind">
+        <option value="pat">周期图样</option>
+        <option value="ones">全 1</option>
+        <option value="zeros">全 0</option>
+      </select>
+      <button id="btnCount">核对一次</button>
+      <button id="btnDetail">核对 + 每组明细</button>
+      <span id="msg" class="muted"></span>
+    </div>
+    <div class="controls">
+      <span class="muted">快捷档：</span>
+      <button data-n="10000">1 万组</button>
+      <button data-n="100000">10 万组</button>
+      <button data-n="1000000">100 万组</button>
+      <button data-n="10000000">1000 万组</button>
+    </div>
+    <div id="last" class="muted">还没有核对记录。</div>
+  </section>
+
+  <section>
+    <h2>每批占了多少位（bit_bench 核对表）</h2>
+    <div class="scroll"><table>
+      <thead><tr>
+        <th>时间</th><th class="num">组数</th><th class="num">位数</th>
+        <th class="num">置位数</th><th class="num">耗时 ms</th>
+        <th class="num">ns/组</th><th class="num">封送</th>
+        <th class="num">提速×</th><th>后端</th><th>正确</th>
+      </tr></thead>
+      <tbody id="rows"></tbody>
+    </table></div>
+  </section>
+</main>
+<script>
+const $ = (id) => document.getElementById(id);
+const fmt = (n) => Number(n).toLocaleString("en-US");
+
+async function api(path) {
+  const r = await fetch(path, {cache: "no-store"});
+  if (!r.ok) throw new Error(await r.text());
+  return r.json();
+}
+
+function card(k, v) {
+  return `<div class="card"><div class="k">${k}</div><div class="v">${v}</div></div>`;
+}
+
+async function refresh() {
+  try {
+    const h = await api("/api/health");
+    $("backend").textContent = "后端 " + h.backend;
+    const {rows, stats} = await api("/api/bench?limit=50");
+    $("cards").innerHTML =
+      card("核对次数", fmt(stats.runs)) +
+      card("累计组数", fmt(stats.total_groups)) +
+      card("累计位数", fmt(stats.total_bits)) +
+      card("最大一批（组）", fmt(stats.max_groups)) +
+      card("最快 ns/组", Number(stats.min_ns_per_group).toFixed(4)) +
+      card("最大提速", Number(stats.max_speedup).toFixed(0) + "×");
+    $("rows").innerHTML = rows.map((r) => `<tr>
+      <td class="muted">${r.created_at}</td>
+      <td class="num">${fmt(r.groups)}</td>
+      <td class="num">${fmt(r.nbits)}</td>
+      <td class="num">${fmt(r.total_bits)}</td>
+      <td class="num">${Number(r.count_ms || r.count_groups_ms).toFixed(4)}</td>
+      <td class="num">${Number(r.ns_per_group).toFixed(4)}</td>
+      <td class="num">${r.marshal_crossings}</td>
+      <td class="num">${Number(r.speedup).toFixed(0)}</td>
+      <td><span class="pill">${r.backend || "-"}</span></td>
+      <td class="${r.correct ? "ok" : "bad"}">${r.correct ? "OK" : "BAD"}</td>
+    </tr>`).join("");
+  } catch (e) {
+    $("msg").textContent = "刷新失败：" + e.message;
+  }
+}
+
+async function doCount(detail) {
+  const groups = Number($("groups").value);
+  const kind = $("kind").value;
+  $("msg").textContent = "核对中…";
+  try {
+    const r = await fetch("/api/count" + (detail ? "?detail=1" : ""), {
+      method: "POST", headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({groups, kind}),
+    });
+    const j = await r.json();
+    if (!r.ok) throw new Error(j.error || JSON.stringify(j));
+    const badges = Object.entries(j.criteria).map(([k, v]) =>
+      `<span class="pill ${v ? "ok" : "bad"}">${k}</span>`).join(" ");
+    $("last").innerHTML =
+      `<b>${fmt(j.groups)}</b> 组 / <b>${fmt(j.nbits)}</b> 位 → 置位 <b>${fmt(j.total_bits)}</b> 位，
+       耗时 <b>${Number(j.count_ms || j.count_groups_ms).toFixed(4)} ms</b>
+       （${Number(j.ns_per_group).toFixed(4)} ns/组），封送 <b>${j.marshal_crossings}</b> 次，
+       提速 <b>${Number(j.speedup).toFixed(0)}×</b>` +
+      (detail ? `<br>每组明细前 8：<code>${j.per_head.join(", ")}</code>` : "") +
+      `<br>${badges}`;
+    $("msg").textContent = "";
+    await refresh();
+  } catch (e) {
+    $("msg").textContent = "核对失败：" + e.message;
+  }
+}
+
+$("btnCount").onclick = () => doCount(false);
+$("btnDetail").onclick = () => doCount(true);
+document.querySelectorAll("button[data-n]").forEach((b) => {
+  b.onclick = () => { $("groups").value = b.dataset.n; };
+});
+refresh();
+setInterval(refresh, 5000);
+</script>
+</body>
+</html>

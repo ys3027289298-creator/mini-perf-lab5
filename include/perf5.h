@@ -1,6 +1,7 @@
 #ifndef PERF5_H
 #define PERF5_H
 #include <stddef.h>
+#include <stdint.h>
 
 void   p5_copy(void *dst, const void *src, size_t n);
 void   p5_fill(void *dst, int v, size_t n);
@@ -45,6 +46,28 @@ typedef struct { unsigned char *bm; size_t nbits; } p5_bits;
 void   p5_bits_init(p5_bits *b, void *mem, size_t nbits);
 void   p5_bits_set(p5_bits *b, size_t i);
 size_t p5_bits_count(const p5_bits *b);
+
+/* ---- 位统计：128 位（16 字节）一组的批量置位数 ----
+ *
+ * p5_bits_count_groups 一次调用数完一整批：
+ *   bits   —— 连续位图，只读取 ceil(nbits/8) 字节，不会越过缓冲末尾；
+ *   nbits  —— 有效位数（尾部不足 128 位的组只统计有效位）；
+ *   out    —— 可为 NULL；非 NULL 时按顺序写入每组的置位数（0..128），
+ *             最多写 out_cap 个（out_cap 小于组数时只写前 out_cap 组，
+ *             但返回值仍是整批的总置位数）；
+ * 返回 nbits 位内的总置位数。整批不分配任何内存。
+ * 全 1 时返回 nbits 本身，全 0 时返回 0。
+ */
+size_t p5_bits_count_groups(const void *bits, size_t nbits,
+                            uint32_t *out, size_t out_cap);
+/* 数一组 128 位（读 16 字节，恰好不越过组尾）；可用 popcnt 时用硬件指令。 */
+unsigned p5_bits_count_one(const void *group16);
+/* 只取总数（out 为 NULL 的便捷入口），同样不分配内存。 */
+size_t p5_bits_count_fast(const void *bits, size_t nbits);
+/* 旧的逐位实现，仅用于正确性对照与基准 A/B，不要用在热路径。 */
+size_t p5_bits_count_slow(const void *bits, size_t nbits);
+/* 当前选中的后端："avx512" / "popcnt" / "swar"。 */
+const char *p5_bits_popcount_backend(void);
 
 /* 矩阵乘 */
 void   p5_matmul(const double *a, const double *b, double *c, size_t n);
