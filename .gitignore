@@ -3,3 +3,6 @@ build/
 *.so
 *.d
 __pycache__/
+
+# 生成物：基准库与对象存储归档，make accept 重建
+server/data/

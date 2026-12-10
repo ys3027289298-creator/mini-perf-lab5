@@ -38,21 +38,24 @@ long p5_scan(const void *p, size_t n, int v) {
 }
 
 void p5_ring_init(p5_ring *r, int *buf, size_t cap) {
-    r->buf = buf; r->cap = cap; r->head = 0; r->tail = 0;
+    r->buf = buf; r->cap = cap; r->head = 0; r->tail = 0; r->used = 0;
 }
 int p5_ring_push(p5_ring *r, int v) {
-    if (r->tail - r->head >= r->cap) return 0;
-    r->buf[r->tail % r->cap] = v;
-    r->tail++;
+    if (r->cap == 0) return 0;
+    r->buf[r->tail] = v;
+    r->tail = (r->tail + 1 == r->cap) ? 0 : r->tail + 1;
+    if (r->used < r->cap) r->used++;
+    else r->head = (r->head + 1 == r->cap) ? 0 : r->head + 1; /* 满：覆盖最旧一条 */
     return 1;
 }
 int p5_ring_pop(p5_ring *r, int *out) {
-    if (r->head == r->tail) return 0;
-    *out = r->buf[r->head % r->cap];
-    r->head++;
+    if (r->used == 0) return 0;
+    *out = r->buf[r->head];
+    r->head = (r->head + 1 == r->cap) ? 0 : r->head + 1;
+    r->used--;
     return 1;
 }
-size_t p5_ring_len(const p5_ring *r) { return r->tail - r->head; }
+size_t p5_ring_len(const p5_ring *r) { return r->used; }
 
 /* 每次只扩一格，且每次扩容都把整份重拷 */
 void p5_vec_init(p5_vec *v, size_t cap) {
@@ -336,14 +339,16 @@ size_t p5_pool_left(const p5_pool *p) {
 void p5_pool_reset(p5_pool *p) { p->used = 0; }
 
 size_t p5_ring_peek(const p5_ring *r, size_t back, int *out) {
-    if (r->head == r->tail) return 0;
-    if (back >= r->tail - r->head) return 0;
-    *out = r->buf[(r->tail - 1 - back) % r->cap];
+    if (back >= r->used) return 0;
+    size_t i = r->tail + r->cap - 1 - (back % r->cap);
+    if (i >= r->cap) i -= r->cap;
+    *out = r->buf[i];
     return 1;
 }
 size_t p5_ring_clear(p5_ring *r) {
-    size_t n = r->tail - r->head;
+    size_t n = r->used;
     r->head = r->tail = 0;
+    r->used = 0;
     return n;
 }
 

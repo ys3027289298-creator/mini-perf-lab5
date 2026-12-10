@@ -1,0 +1,143 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>环形缓冲 · 环深看板</title>
+<style>
+  :root {
+    --bg: #0e1116; --panel: #161b22; --line: #26303b; --ink: #d8dee9;
+    --muted: #8b98a8; --accent: #58c4dc; --ok: #4ec9a5; --bad: #e06c75;
+    --warn: #d7a65a; --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--ink);
+         font: 14px/1.55 system-ui, -apple-system, "Segoe UI", sans-serif; }
+  header { padding: 22px 28px 0; }
+  h1 { margin: 0 0 4px; font-size: 20px; font-weight: 650; letter-spacing: .01em; }
+  .sub { color: var(--muted); font-size: 13px; }
+  .sub b { color: var(--accent); font-weight: 600; font-family: var(--mono); }
+  main { padding: 18px 28px 40px; display: grid; gap: 18px; }
+  section { background: var(--panel); border: 1px solid var(--line);
+            border-radius: 10px; padding: 16px 18px; }
+  h2 { margin: 0 0 12px; font-size: 13px; font-weight: 600;
+       text-transform: uppercase; letter-spacing: .06em; color: var(--muted); }
+  .checks { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
+            gap: 8px; }
+  .check { display: flex; gap: 10px; align-items: baseline; padding: 8px 10px;
+           border: 1px solid var(--line); border-radius: 8px; }
+  .pill { font: 600 11px/1 var(--mono); padding: 4px 6px; border-radius: 5px;
+          flex: none; }
+  .pill.ok { color: var(--ok); background: rgba(78,201,165,.12); }
+  .pill.bad { color: var(--bad); background: rgba(224,108,117,.12); }
+  .check .name { font-size: 12.5px; }
+  .check .detail { color: var(--muted); font-size: 11.5px; font-family: var(--mono);
+                   margin-top: 2px; word-break: break-word; }
+  table { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+  th, td { text-align: right; padding: 6px 8px; border-bottom: 1px solid var(--line);
+           font-family: var(--mono); }
+  th { color: var(--muted); font-weight: 500; font-size: 11px;
+       text-transform: uppercase; letter-spacing: .04em; }
+  td:first-child, th:first-child { text-align: left; }
+  tr:last-child td { border-bottom: 0; }
+  .depth { display: flex; align-items: center; gap: 8px; }
+  .bar { height: 6px; border-radius: 3px; background: var(--accent); opacity: .75;
+         min-width: 2px; }
+  .num { color: var(--ok); }
+  .zero { color: var(--bad); }
+  .muted { color: var(--muted); }
+  .objs { font-family: var(--mono); font-size: 12px; display: grid; gap: 4px; }
+  .objs a { color: var(--accent); text-decoration: none; }
+  .objs a:hover { text-decoration: underline; }
+  .err { color: var(--bad); font-family: var(--mono); font-size: 12px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>环形缓冲 · 环深看板</h1>
+  <div class="sub">最近运行 <b id="run">—</b> · 覆盖率式语义：满则覆盖最旧，长度 O(1) ·
+    单次 push/pop 门限 <b>15 ns</b></div>
+</header>
+<main>
+  <section>
+    <h2>每个环有多深（最新一次基准，按容量）</h2>
+    <table id="rings">
+      <thead><tr><th>容量 cap</th><th>深度 len</th><th></th><th>推入</th>
+      <th>成功</th><th>push ns</th><th>pop ns</th><th>顺序</th></tr></thead>
+      <tbody></tbody>
+    </table>
+    <div class="err" id="rings-err"></div>
+  </section>
+
+  <section>
+    <h2>八条判据</h2>
+    <div class="checks" id="checks"></div>
+  </section>
+
+  <section>
+    <h2>日志与报告（对象存储）</h2>
+    <div class="objs" id="objects"></div>
+  </section>
+</main>
+<script>
+const $ = (s) => document.querySelector(s);
+const fmt = (x, d=3) => (x == null ? "—" : Number(x).toFixed(d));
+const esc = (s) => String(s).replace(/[&<>"]/g,
+  c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+
+async function jget(url) {
+  const r = await fetch(url);
+  if (!r.ok) throw new Error(url + " -> " + r.status);
+  return r.json();
+}
+
+async function loadRings() {
+  try {
+    const d = await jget("/api/rings");
+    $("#run").textContent = d.run_id || "—";
+    const max = Math.max(1, ...d.rings.map(r => r.depth));
+    const tb = $("#rings tbody");
+    tb.innerHTML = d.rings.map(r => {
+      const w = Math.max(2, Math.round(120 * r.depth / max));
+      return `<tr>
+        <td>${r.cap}</td>
+        <td class="${r.depth > 0 ? "num" : "zero"}">${r.depth}</td>
+        <td><div class="depth"><div class="bar" style="width:${w}px"></div></div></td>
+        <td>${r.pushes}</td><td>${r.push_ok}</td>
+        <td>${fmt(r.push_ns)}</td><td>${fmt(r.pop_ns)}</td>
+        <td>${r.order_ok ? "OK" : "BAD"}</td></tr>`;
+    }).join("");
+    if (!d.rings.length) tb.innerHTML = '<tr><td colspan="8" class="muted">尚无数据，先跑 make accept</td></tr>';
+  } catch (e) {
+    $("#rings-err").textContent = String(e.message || e);
+  }
+}
+
+async function loadChecks() {
+  try {
+    const rows = await jget("/api/checks");
+    $("#checks").innerHTML = rows.map(c => `
+      <div class="check">
+        <span class="pill ${c.ok ? "ok" : "bad"}">${c.ok ? "PASS" : "FAIL"}</span>
+        <div><div class="name">${esc(c.cid)} ${esc(c.name)}</div>
+          <div class="detail">${esc(c.detail || "")}</div></div>
+      </div>`).join("") || '<div class="muted">尚无判据数据</div>';
+  } catch (e) { /* 判据区静默 */ }
+}
+
+async function loadObjects() {
+  try {
+    const d = await jget("/api/objects");
+    $("#objects").innerHTML = d.objects.map(o =>
+      `<div><a href="/api/objects/${encodeURI(o.key)}" target="_blank">${esc(o.key)}</a>
+       <span class="muted">· ${o.bytes} B · ${esc((o.sha256 || "").slice(0, 12))}</span></div>`
+    ).join("") || '<div class="muted">对象存储为空</div>';
+  } catch (e) {
+    $("#objects").innerHTML = `<div class="err">${esc(e.message || e)}</div>`;
+  }
+}
+
+loadRings(); loadChecks(); loadObjects();
+</script>
+</body>
+</html>

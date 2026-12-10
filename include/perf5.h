@@ -8,8 +8,9 @@ void   p5_move(void *dst, const void *src, size_t n);
 int    p5_compare(const void *a, const void *b, size_t n);
 long   p5_scan(const void *p, size_t n, int v);
 
-/* 环形缓冲 */
-typedef struct { int *buf; size_t cap; size_t head; size_t tail; } p5_ring;
+/* 环形缓冲：head 指向最旧，tail 指向下一个写入位，used 为当前长度。
+ * 满时 push 覆盖最旧一条而不是拒绝；head/tail 在 [0,cap) 内就地回绕。 */
+typedef struct { int *buf; size_t cap; size_t head; size_t tail; size_t used; } p5_ring;
 void   p5_ring_init(p5_ring *r, int *buf, size_t cap);
 int    p5_ring_push(p5_ring *r, int v);
 int    p5_ring_pop(p5_ring *r, int *out);
