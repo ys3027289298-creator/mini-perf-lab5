@@ -176,6 +176,16 @@ int p5_stack_push(p5_stack *s, int v) { if (s->n >= s->cap) return 0; s->a[s->n+
 int p5_stack_pop(p5_stack *s, int *out) { if (!s->n) return 0; *out = s->a[--s->n]; return 1; }
 int p5_stack_peek(const p5_stack *s, int *out) { if (!s->n) return 0; *out = s->a[s->n - 1]; return 1; }
 
+/* 批量弹出：一次边界检查 + 一次 n 调整，主体是单条 memcpy，无分配 */
+size_t p5_stack_drain(p5_stack *s, int *out, size_t m) {
+    size_t n = s->n;
+    if (!n || !m) return 0;                 /* 空栈：失败，返回 0 */
+    size_t k = m < n ? m : n;
+    memcpy(out, s->a + (n - k), k * sizeof(int));
+    s->n = n - k;
+    return k;
+}
+
 void p5_queue_init(p5_queue *q, int *buf, size_t cap) { q->a = buf; q->head = q->tail = 0; q->cap = cap; }
 int p5_queue_push(p5_queue *q, int v) {
     if (q->tail - q->head >= q->cap) return 0;

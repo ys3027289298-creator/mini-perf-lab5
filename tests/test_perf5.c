@@ -67,5 +67,37 @@ int main(void) {
     printf("group_sum %zu:", g);
     for (size_t i = 0; i < g; i++) printf(" %d=%ld", uniq[i], sums[i]);
     printf("\n");
+
+    /* ---- 栈：LIFO、空栈/满栈失败、批量 drain 与逐条 pop 同序 ---- */
+    enum { SCAP = 128, SN = 128 };
+    int sbuf[SCAP];
+    p5_stack st;
+    p5_stack_init(&st, sbuf, SCAP);
+    int sfail = 0, sv;
+    if (p5_stack_pop(&st, &sv) != 0) sfail++;                /* 空栈弹必须失败(返回0) */
+    for (int i = 0; i < SN; i++) if (!p5_stack_push(&st, i)) sfail++;
+    if (p5_stack_push(&st, 1) != 0) sfail++;                 /* 满栈压必须失败(返回0) */
+    for (int j = 0; j < SN; j++) {
+        int expect = SN - 1 - j;
+        if (p5_stack_pop(&st, &sv) != 1 || sv != expect) sfail++; /* 顺序与压入相反 */
+    }
+    if (p5_stack_pop(&st, &sv) != 0) sfail++;                /* 弹回空栈再失败(返回0) */
+    printf("stack LIFO/空栈 fail=%d (expect 0)\n", sfail);
+
+    for (int i = 0; i < 100; i++) p5_stack_push(&st, i);
+    int dout[100];
+    size_t k = p5_stack_drain(&st, dout, 100);
+    int dord = (k == 100 && st.n == 0);
+    /* drain 前向拷出栈顶段，按下标倒序消费必须得到 99..0（LIFO）：dout[i-1] == i-1 */
+    for (size_t i = k; i > 0 && dord; i--)
+        if (dout[i - 1] != (int)(i - 1)) dord = 0;
+    if (p5_stack_drain(&st, dout, 1) != 0) dord = 0;        /* 空 drain 返回 0 */
+    printf("stack drain LIFO/空栈 ok=%d\n", dord);
+
+    /* 部分 drain：弹出数受栈内剩余限制；dout 前向存放，LIFO 首元素在末尾 */
+    for (int i = 0; i < 10; i++) p5_stack_push(&st, i);
+    k = p5_stack_drain(&st, dout, 100);
+    printf("stack partial drain k=%zu (expect 10) lifo-first=%d (expect 9) last=%d (expect 0)\n",
+           k, dout[k - 1], dout[0]);
     return 0;
 }

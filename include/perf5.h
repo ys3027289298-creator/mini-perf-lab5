@@ -60,6 +60,15 @@ int    p5_stack_push(p5_stack *s, int v);
 int    p5_stack_pop(p5_stack *s, int *out);
 int    p5_stack_peek(const p5_stack *s, int *out);
 
+/*
+ * 批量弹出快路径：一次调用弹出至多 m 个元素，前向写入 out。
+ * 栈顶那一段被原样拷出，即 out[0] 是最靠近栈顶的一“块”的最老元素；
+ * 调用方对每一块按下标倒序消费即得到严格 LIFO（与逐个 p5_stack_pop 相同）。
+ * 只有一次空/边界判断和一次 n 调整，循环体为 memcpy；不分配任何内存。
+ * 返回实际弹出的个数；空栈返回 0（失败语义同 p5_stack_pop）。
+ */
+size_t p5_stack_drain(p5_stack *s, int *out, size_t m);
+
 typedef struct { int *a; size_t head; size_t tail; size_t cap; } p5_queue;
 void   p5_queue_init(p5_queue *q, int *buf, size_t cap);
 int    p5_queue_push(p5_queue *q, int v);
