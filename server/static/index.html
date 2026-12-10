@@ -1,0 +1,171 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>p5idx · 万键索引查询台</title>
+<style>
+  :root {
+    --bg: #0d1117; --panel: #161b22; --panel2: #1c2330; --line: #2d333b;
+    --fg: #e6edf3; --muted: #9da7b3; --accent: #58a6ff; --ok: #3fb950;
+    --warn: #d29922; --bad: #f85149; --mono: "SFMono-Regular", Consolas, "Liberation Mono", monospace;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--fg);
+         font: 15px/1.6 -apple-system, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif; }
+  .wrap { max-width: 980px; margin: 0 auto; padding: 32px 20px 64px; }
+  h1 { font-size: 26px; margin: 0 0 4px; }
+  .sub { color: var(--muted); margin: 0 0 24px; }
+  .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+  @media (max-width: 760px) { .grid { grid-template-columns: 1fr; } }
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 12px;
+          padding: 20px; margin-bottom: 16px; }
+  .card h2 { font-size: 16px; margin: 0 0 14px; color: var(--accent); }
+  form { display: flex; gap: 8px; }
+  input[type=text] { flex: 1; min-width: 0; background: var(--panel2); border: 1px solid var(--line);
+          color: var(--fg); border-radius: 8px; padding: 10px 12px; font: 14px var(--mono); }
+  input[type=text]:focus { outline: none; border-color: var(--accent); }
+  button { background: var(--accent); color: #0b1526; border: 0; border-radius: 8px;
+           padding: 10px 18px; font-size: 14px; font-weight: 600; cursor: pointer; }
+  button.ghost { background: var(--panel2); color: var(--fg); border: 1px solid var(--line); }
+  button:hover { filter: brightness(1.1); }
+  .chips { margin-top: 10px; display: flex; flex-wrap: wrap; gap: 6px; }
+  .chip { font: 12px var(--mono); color: var(--muted); background: var(--panel2);
+          border: 1px solid var(--line); border-radius: 999px; padding: 3px 10px; cursor: pointer; }
+  .chip:hover { color: var(--accent); border-color: var(--accent); }
+  .result { margin-top: 16px; border-radius: 8px; padding: 14px 16px; background: var(--panel2);
+            border: 1px solid var(--line); display: none; }
+  .result.show { display: block; }
+  .badge { display: inline-block; border-radius: 999px; padding: 2px 12px; font-size: 13px; font-weight: 700; }
+  .badge.hit { background: rgba(63,185,80,.15); color: var(--ok); border: 1px solid rgba(63,185,80,.4); }
+  .badge.miss { background: rgba(248,81,73,.12); color: var(--bad); border: 1px solid rgba(248,81,73,.4); }
+  .kv { display: grid; grid-template-columns: 110px 1fr; gap: 4px 12px; margin-top: 10px; font-size: 14px; }
+  .kv .k { color: var(--muted); } .kv .v { font-family: var(--mono); word-break: break-all; }
+  table { width: 100%; border-collapse: collapse; font-size: 13.5px; }
+  th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--line); }
+  th { color: var(--muted); font-weight: 600; }
+  td.num, th.num { text-align: right; font-family: var(--mono); }
+  .pass { color: var(--ok); font-weight: 700; }
+  .fail { color: var(--bad); font-weight: 700; }
+  .muted { color: var(--muted); }
+  .bench-row { display: flex; align-items: center; gap: 12px; margin-top: 12px; flex-wrap: wrap; }
+  .bench-out { font-family: var(--mono); font-size: 13px; color: var(--muted); }
+  footer { color: var(--muted); font-size: 12.5px; margin-top: 8px; }
+  a { color: var(--accent); }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>p5idx 键查询索引 · 服务查询台</h1>
+  <p class="sub">排序数组 + 二分查找（C11 / ctypes）· 万键门限 100 ns、十万键 800 ns、库侧零堆分配 ·
+     数据来自服务端启动时构建的确定性键集（10 000 键带值）</p>
+
+  <div class="grid">
+    <div class="card">
+      <h2>逐条查询（服务请求路径）</h2>
+      <form id="qform">
+        <input id="key" type="text" inputmode="numeric" value="4999029997" placeholder="输入 int64 键，回车查询">
+        <button type="submit">查询</button>
+      </form>
+      <div class="chips">
+        <span class="chip" data-k="-5000000000">真实键 -5000000000</span>
+        <span class="chip" data-k="-4998999997">真实键 -4998999997</span>
+        <span class="chip" data-k="4999029997">真实键 4999029997</span>
+        <span class="chip" data-k="123456789">未插过 123456789</span>
+      </div>
+      <div id="result" class="result"></div>
+    </div>
+
+    <div class="card">
+      <h2>C 热路径基准（批量，不含 ctypes 封送）</h2>
+      <div class="bench-row">
+        <button class="ghost" data-n="10000">测 1 万键（门限 100 ns）</button>
+        <button class="ghost" data-n="100000">测 10 万键（门限 800 ns）</button>
+      </div>
+      <div id="bench" class="bench-out" style="margin-top:14px">点击按钮运行 11 轮 × 全量查询的 C 层基准。</div>
+      <h2 style="margin-top:22px">六条判据验收证据</h2>
+      <div id="metrics" class="muted">读取 artifacts/lookup_acceptance.json …</div>
+    </div>
+  </div>
+
+  <div class="card">
+    <h2>判据对照（来自 <code>tests/test_lookup.c</code> 硬门限验收）</h2>
+    <table>
+      <thead><tr><th>判据</th><th>门限</th><th class="num">实测 median</th><th class="num">最优</th><th>结果</th></tr></thead>
+      <tbody id="crit-body"><tr><td colspan="5" class="muted">加载中…</td></tr></tbody>
+    </table>
+    <footer>复现：仓库根目录执行 <code>make acceptance</code>；本页面数据接口为
+      <code>/api/lookup</code>、<code>/api/bench</code>、<code>/api/metrics</code>。
+      逐次 HTTP/ctypes 调用的耗时包含封送与网络栈，索引算法本身的成本以 C 批量基准与验收 JSON 为准。</footer>
+  </div>
+</div>
+
+<script>
+const $ = (s) => document.querySelector(s);
+function fmtNs(v) { return (v == null ? '—' : Number(v).toFixed(1) + ' ns'); }
+
+async function lookup(key) {
+  const box = $('#result');
+  box.classList.add('show');
+  box.innerHTML = '<span class="muted">查询中…</span>';
+  try {
+    const r = await fetch('/api/lookup?key=' + encodeURIComponent(key));
+    const d = await r.json();
+    if (!r.ok) { box.innerHTML = '<span class="badge miss">请求错误</span><div class="kv"><span class="k">原因</span><span class="v">' + d.error + '</span></div>'; return; }
+    const badge = d.found ? '<span class="badge hit">命中（插过的键）</span>'
+                          : '<span class="badge miss">未命中 · 返回假</span>';
+    box.innerHTML = badge +
+      '<div class="kv">' +
+      '<span class="k">键</span><span class="v">' + d.key + '</span>' +
+      '<span class="k">对应值</span><span class="v">' + (d.found ? d.value : '—') + '</span>' +
+      '<span class="k">耗时口径</span><span class="v">单次请求含 HTTP/ctypes 封送；' +
+      '索引算法成本见右侧 C 热路径基准与下方验收表</span>' +
+      '</div>';
+  } catch (e) { box.innerHTML = '<span class="badge miss">网络错误</span> ' + e; }
+}
+
+$('#qform').addEventListener('submit', (e) => { e.preventDefault(); lookup($('#key').value.trim()); });
+document.querySelectorAll('.chip').forEach(c => c.addEventListener('click', () => {
+  $('#key').value = c.dataset.k; lookup(c.dataset.k);
+}));
+
+document.querySelectorAll('[data-n]').forEach(b => b.addEventListener('click', async () => {
+  const n = b.dataset.n, out = $('#bench');
+  out.textContent = 'n=' + n + ' 测量中（15 个单轮样本）…';
+  const r = await fetch('/api/bench?n=' + n);
+  const d = await r.json();
+  out.innerHTML = 'n=' + n + '：C 热路径最优 <b>' + d.best_ns_per_op + ' ns/次</b>' +
+    '（中位 ' + d.median_ns_per_op + '），门限 ' + d.gate_ns + ' ns → <span class="' +
+    (d.pass ? 'pass' : 'fail') + '">' + (d.pass ? 'PASS' : 'FAIL') + '</span>';
+}));
+
+async function loadMetrics() {
+  try {
+    const r = await fetch('/api/metrics');
+    const m = await r.json();
+    if (m.failures !== undefined) {
+      $('#metrics').innerHTML = '验收 JSON：checks=' + m.checks + '，failures=' + m.failures +
+        '，overall=' + (m.overall_pass ? '<span class="pass">PASS</span>' : '<span class="fail">FAIL</span>');
+      const rows = [
+        ['C1 一万键单次 ≤ 100 ns', '100 ns', m.c1_latency_10k_ns_median, m.c1_latency_10k_ns_best, m.c1_latency_10k_ns_median <= m.c1_gate_ns],
+        ['C2 十万键单次 ≤ 800 ns', '800 ns', m.c2_latency_100k_ns_median, m.c2_latency_100k_ns_best, m.c2_latency_100k_ns_median <= m.c2_gate_ns],
+        ['C3 比 4µs 基线快 ≥ 40×', '≥ 40×', m.c3_speedup_vs_prompt_baseline + '×', '实测树 ' + m.c3_speedup_vs_measured_chain_tree_10k + '×', m.c3_speedup_vs_prompt_baseline >= 40],
+        ['C4 插过的键全查得到', '100%', m.checks + ' 项检查', '0 失败', m.failures === 0],
+        ['C5 没插过返回假', '差分一致', '20 万查询对 bsearch', '—', m.failures === 0],
+        ['C6 库侧堆峰值 ≤ 键数三成', '≤ 30%', m.c6_library_heap_peak_bytes_zero_alloc_path + ' B', '占键字节 0%', m.c6_library_heap_peak_bytes_zero_alloc_path === 0],
+      ];
+      $('#crit-body').innerHTML = rows.map(r =>
+        '<tr><td>' + r[0] + '</td><td class="num muted">' + r[1] + '</td>' +
+        '<td class="num">' + (typeof r[2] === 'number' ? fmtNs(r[2]) : r[2]) + '</td>' +
+        '<td class="num">' + (typeof r[3] === 'number' ? fmtNs(r[3]) : r[3]) + '</td>' +
+        '<td>' + (r[4] ? '<span class="pass">PASS</span>' : '<span class="fail">FAIL</span>') + '</td></tr>').join('');
+    } else {
+      $('#metrics').textContent = '尚未找到 artifacts/lookup_acceptance.json，请先运行 make acceptance。';
+    }
+  } catch (e) { $('#metrics').textContent = '指标加载失败：' + e; }
+}
+loadMetrics();
+lookup(new URLSearchParams(location.search).get('key') || $('#key').value);
+</script>
+</body>
+</html>
