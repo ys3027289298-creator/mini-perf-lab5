@@ -1,6 +1,7 @@
 #include "perf5.h"
 #include <string.h>
 #include <stdlib.h>
+#include <stdint.h>
 
 void p5_copy(void *dst, const void *src, size_t n) {
     unsigned char *d = (unsigned char *)dst;
@@ -74,11 +75,20 @@ int p5_vec_push(p5_vec *v, int x) {
 void p5_vec_free(p5_vec *v) { free(v->data); v->data = 0; v->len = v->cap = 0; }
 
 void p5_pool_init(p5_pool *p, void *mem, size_t cap, size_t obj) {
-    p->mem = (unsigned char *)mem; p->cap = cap; p->obj = obj; p->used = 0;
+    unsigned char *base = (unsigned char *)mem;
+    p->obj = obj ? obj : 1;
+    if (p->obj > 1) {
+        uintptr_t addr = (uintptr_t)base;
+        uintptr_t rem = addr % (uintptr_t)p->obj;
+        size_t skip = rem ? (size_t)((uintptr_t)p->obj - rem) : 0;
+        cap = (skip >= cap) ? 0 : cap - skip;
+        base += skip;
+    }
+    p->mem = base; p->cap = cap; p->used = 0;
 }
 void *p5_pool_get(p5_pool *p) {
-    /* 满判断写成 used > cap，最后一块越界 */
-    if (p->used > p->cap) return 0;
+    /* 剩余空间不够一整块即池空，返回 0，绝不越过池边界 */
+    if (p->cap - p->used < p->obj) return 0;
     void *r = p->mem + p->used;
     p->used += p->obj;
     return r;

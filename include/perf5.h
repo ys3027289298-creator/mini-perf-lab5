@@ -21,7 +21,9 @@ void   p5_vec_init(p5_vec *v, size_t cap);
 int    p5_vec_push(p5_vec *v, int x);
 void   p5_vec_free(p5_vec *v);
 
-/* 块池 */
+/* 块池：容量 cap 字节、每块 obj 字节，线性 bump 分配。
+   init 会把内部起点对齐到 obj（容量相应缩减），因此 get 返回的地址
+   保证落在 mem 区间内且是 obj 的整数倍；池空时 get 返回 0。 */
 typedef struct { unsigned char *mem; size_t cap; size_t obj; size_t used; } p5_pool;
 void   p5_pool_init(p5_pool *p, void *mem, size_t cap, size_t obj);
 void  *p5_pool_get(p5_pool *p);

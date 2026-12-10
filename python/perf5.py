@@ -25,6 +25,41 @@ _LIB.p5_scan.argtypes = [_CP, _SZ, ctypes.c_int]; _LIB.p5_scan.restype = ctypes.
 _LIB.p5_bits_count.argtypes = [_CP, _SZ]; _LIB.p5_bits_count.restype = _SZ
 
 
+class Pool(ctypes.Structure):
+    _fields_ = [("mem", ctypes.POINTER(ctypes.c_ubyte)),
+                ("cap", _SZ), ("obj", _SZ), ("used", _SZ)]
+
+
+_LIB.p5_pool_init.argtypes = [ctypes.POINTER(Pool), _CP, _SZ, _SZ]
+_LIB.p5_pool_init.restype = None
+_LIB.p5_pool_get.argtypes = [ctypes.POINTER(Pool)]
+_LIB.p5_pool_get.restype = _CP
+_LIB.p5_pool_left.argtypes = [ctypes.POINTER(Pool)]
+_LIB.p5_pool_left.restype = _SZ
+_LIB.p5_pool_reset.argtypes = [ctypes.POINTER(Pool)]
+_LIB.p5_pool_reset.restype = None
+
+
+def pool(cap, obj):
+    """建一个 cap 字节、每块 obj 字节的块池，返回 (Pool, 后备缓冲)。"""
+    buf = (ctypes.c_ubyte * cap)()
+    p = Pool()
+    _LIB.p5_pool_init(ctypes.byref(p), buf, cap, obj)
+    return p, buf
+
+
+def pool_get(p):
+    return _LIB.p5_pool_get(ctypes.byref(p))
+
+
+def pool_left(p):
+    return _LIB.p5_pool_left(ctypes.byref(p))
+
+
+def pool_reset(p):
+    _LIB.p5_pool_reset(ctypes.byref(p))
+
+
 def copy(dst_bytes, src_bytes):
     n = len(src_bytes)
     a = ctypes.create_string_buffer(dst_bytes, n)
