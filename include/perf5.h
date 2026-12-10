@@ -26,13 +26,24 @@ typedef struct { unsigned char *mem; size_t cap; size_t obj; size_t used; } p5_p
 void   p5_pool_init(p5_pool *p, void *mem, size_t cap, size_t obj);
 void  *p5_pool_get(p5_pool *p);
 
-/* 两级链式哈希 */
+/* 两级链式哈希：动态扩容，节点用下标串联（池可 realloc） */
 #define P5_HB 64
-typedef struct p5_hent { int key; int val; struct p5_hent *next; } p5_hent;
-typedef struct { p5_hent *b[P5_HB]; p5_hent pool[1024]; int used; } p5_hash;
-void   p5_hash_init(p5_hash *h);
+typedef struct { int key; int val; int next; } p5_hent;
+typedef struct {
+    p5_hent *pool;      /* 节点池，容量不足时几何扩容 */
+    int     *b;         /* 桶头节点下标，-1 为空桶 */
+    size_t   nbuckets;  /* 桶数，始终为 2 的幂 */
+    size_t   cap;       /* 节点池容量 */
+    size_t   used;      /* 存活条目数 */
+    size_t   slots;     /* 节点池水位（含已分配过的槽） */
+    int      free_head; /* 已删除节点的空闲链表头，-1 表示无 */
+} p5_hash;
+int    p5_hash_init(p5_hash *h);                  /* 默认 64 桶起步 */
+int    p5_hash_init_cap(p5_hash *h, size_t cap);  /* 指定初始容量，向上取 2 的幂 */
+void   p5_hash_destroy(p5_hash *h);
 int    p5_hash_put(p5_hash *h, int key, int val);
 int    p5_hash_get(const p5_hash *h, int key, int *out);
+size_t p5_hash_count(const p5_hash *h);
 
 /* 二叉堆 */
 typedef struct { int *a; size_t n; size_t cap; } p5_heap;
@@ -105,6 +116,7 @@ void   p5_list_reverse(int *next, int head);
 size_t p5_list_count(const int *next, int head);
 
 /* ---- 第二批：哈希变体 ---- */
+/* sizes 由调用方提供，至少 h->nbuckets 个元素；返回非空桶数 */
 size_t p5_hash_bucket_dist(const p5_hash *h, size_t *sizes);
 int    p5_hash_remove(p5_hash *h, int key);
 

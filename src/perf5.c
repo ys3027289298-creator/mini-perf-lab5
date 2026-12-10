@@ -84,23 +84,117 @@ void *p5_pool_get(p5_pool *p) {
     return r;
 }
 
-void p5_hash_init(p5_hash *h) {
-    for (int i = 0; i < P5_HB; i++) h->b[i] = 0;
+/* fmix32 雪崩混合：所有位都参与，负数键、64 的倍数键都能均匀打散 */
+static unsigned p5_hash_mix(int key) {
+    unsigned x = (unsigned)key;
+    x ^= x >> 16;
+    x *= 0x85ebca6bu;
+    x ^= x >> 13;
+    x *= 0xc2b2ae35u;
+    x ^= x >> 16;
+    return x;
+}
+
+static size_t p5_pow2_ceil(size_t n) {
+    size_t p = 1;
+    while (p < n) p <<= 1;
+    return p;
+}
+
+int p5_hash_init_cap(p5_hash *h, size_t cap) {
+    size_t nb = p5_pow2_ceil(cap < P5_HB ? P5_HB : cap);
+    h->b = (int *)malloc(nb * sizeof(int));
+    h->pool = (p5_hent *)malloc(nb * sizeof(p5_hent));
+    if (!h->b || !h->pool) { free(h->b); free(h->pool); return -1; }
+    for (size_t i = 0; i < nb; i++) h->b[i] = -1;
+    h->nbuckets = nb;
+    h->cap = nb;
     h->used = 0;
-}
-int p5_hash_put(p5_hash *h, int key, int val) {
-    if (h->used >= 1024) return 0;
-    unsigned idx = ((unsigned)key * 2654435761u) % P5_HB;
-    p5_hent *e = &h->pool[h->used++];
-    e->key = key; e->val = val; e->next = h->b[idx];
-    h->b[idx] = e;
-    return 1;
-}
-int p5_hash_get(const p5_hash *h, int key, int *out) {
-    unsigned idx = ((unsigned)key * 2654435761u) % P5_HB;
-    for (p5_hent *e = h->b[idx]; e; e = e->next) if (e->key == key) { *out = e->val; return 1; }
+    h->slots = 0;
+    h->free_head = -1;
     return 0;
 }
+
+int p5_hash_init(p5_hash *h) { return p5_hash_init_cap(h, P5_HB); }
+
+void p5_hash_destroy(p5_hash *h) {
+    free(h->b);
+    free(h->pool);
+    h->b = 0; h->pool = 0;
+    h->nbuckets = h->cap = h->used = h->slots = 0;
+    h->free_head = -1;
+}
+
+/* 桶数翻倍：单遍遍历旧桶的全部链，先存 next 再按新掩码重挂。
+   存活条目必然可达于旧桶（表的不变量），空闲槽不挂在任何桶上，天然跳过 */
+static int p5_hash_grow_buckets(p5_hash *h) {
+    size_t nb = h->nbuckets << 1;
+    int *nb_arr = (int *)malloc(nb * sizeof(int));
+    if (!nb_arr) return -1;
+    for (size_t i = 0; i < nb; i++) nb_arr[i] = -1;
+    unsigned mask = (unsigned)(nb - 1);
+    for (size_t i = 0; i < h->nbuckets; i++) {
+        int e = h->b[i];
+        while (e >= 0) {
+            int nx = h->pool[e].next;
+            unsigned idx = p5_hash_mix(h->pool[e].key) & mask;
+            h->pool[e].next = nb_arr[idx];
+            nb_arr[idx] = e;
+            e = nx;
+        }
+    }
+    free(h->b);
+    h->b = nb_arr;
+    h->nbuckets = nb;
+    return 0;
+}
+
+/* 节点池几何扩容：下标串联，realloc 移动后引用不失效 */
+static int p5_hash_grow_pool(p5_hash *h) {
+    size_t ncap = h->cap << 1;
+    p5_hent *np = (p5_hent *)realloc(h->pool, ncap * sizeof(p5_hent));
+    if (!np) return -1;
+    h->pool = np;
+    h->cap = ncap;
+    return 0;
+}
+
+int p5_hash_put(p5_hash *h, int key, int val) {
+    unsigned mask = (unsigned)(h->nbuckets - 1);
+    unsigned idx = p5_hash_mix(key) & mask;
+
+    /* 同键只占一条：命中则更新值 */
+    for (int e = h->b[idx]; e >= 0; e = h->pool[e].next)
+        if (h->pool[e].key == key) { h->pool[e].val = val; return 1; }
+
+    /* 负载因子到 1.0 先扩桶；池满再扩池。失败则表保持原状 */
+    if (h->used >= h->nbuckets && p5_hash_grow_buckets(h) < 0) return 0;
+    if (h->slots >= h->cap && p5_hash_grow_pool(h) < 0) return 0;
+    idx = p5_hash_mix(key) & ((unsigned)h->nbuckets - 1);
+
+    int id;
+    if (h->free_head >= 0) {                 /* 优先复用删除回收的槽 */
+        id = h->free_head;
+        h->free_head = h->pool[id].next;
+    } else {
+        id = (int)h->slots++;
+    }
+    h->pool[id].key = key;
+    h->pool[id].val = val;
+    h->pool[id].next = h->b[idx];
+    h->b[idx] = id;
+    h->used++;
+    return 1;
+}
+
+int p5_hash_get(const p5_hash *h, int key, int *out) {
+    unsigned idx = p5_hash_mix(key) & (unsigned)(h->nbuckets - 1);
+    for (int e = h->b[idx]; e >= 0; e = h->pool[e].next)
+        if (h->pool[e].key == key) { *out = h->pool[e].val; return 1; }
+    return 0;
+}
+
+size_t p5_hash_count(const p5_hash *h) { return h->used; }
 
 void p5_heap_init(p5_heap *h, int *buf, size_t cap) { h->a = buf; h->n = 0; h->cap = cap; }
 static void heap_up(int *a, size_t i) {
@@ -306,20 +400,27 @@ size_t p5_list_count(const int *next, int head) {
 }
 
 size_t p5_hash_bucket_dist(const p5_hash *h, size_t *sizes) {
-    for (int i = 0; i < P5_HB; i++) sizes[i] = 0;
-    for (int i = 0; i < P5_HB; i++)
-        for (p5_hent *e = h->b[i]; e; e = e->next) sizes[i]++;
+    for (size_t i = 0; i < h->nbuckets; i++) sizes[i] = 0;
+    for (size_t i = 0; i < h->nbuckets; i++)
+        for (int e = h->b[i]; e >= 0; e = h->pool[e].next) sizes[i]++;
     size_t used = 0;
-    for (int i = 0; i < P5_HB; i++) if (sizes[i]) used++;
+    for (size_t i = 0; i < h->nbuckets; i++) if (sizes[i]) used++;
     return used;
 }
 
 int p5_hash_remove(p5_hash *h, int key) {
-    unsigned idx = ((unsigned)key * 2654435761u) % P5_HB;
-    p5_hent **pp = &h->b[idx];
-    while (*pp) {
-        if ((*pp)->key == key) { *pp = (*pp)->next; return 1; }
-        pp = &(*pp)->next;
+    unsigned idx = p5_hash_mix(key) & (unsigned)(h->nbuckets - 1);
+    int *pp = &h->b[idx];
+    while (*pp >= 0) {
+        int id = *pp;
+        if (h->pool[id].key == key) {
+            *pp = h->pool[id].next;
+            h->pool[id].next = h->free_head;   /* 摘链并回收槽位 */
+            h->free_head = id;
+            h->used--;
+            return 1;
+        }
+        pp = &h->pool[id].next;
     }
     return 0;
 }
