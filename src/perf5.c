@@ -1,4 +1,5 @@
 #include "perf5.h"
+#include <stdint.h>
 #include <string.h>
 #include <stdlib.h>
 
@@ -240,19 +241,309 @@ int p5_skip_find(const p5_skip *s, int key) {
     return 0;
 }
 
-void p5_lru_init(p5_lru *c) { for (int i = 0; i < P5_LRU; i++) c->e[i].used = 0; c->now = 0; }
-int p5_lru_get(p5_lru *c, int key, int *val) {
-    for (int i = 0; i < P5_LRU; i++)
-        if (c->e[i].used && c->e[i].key == key) { c->e[i].tick = ++c->now; *val = c->e[i].val; return 1; }
-    return 0;
+/* ================= LRU 缓存（哈希索引 + 侵入式双向链表） =================
+ * 旧实现：定长 32 条数组，get/put 线性扫描，条目一多单次取就退化几十倍。
+ * 新实现：开放寻址哈希 + 双向链表，get/put/淘汰均摊 O(1)，容量任意。
+ * 详见 include/perf5.h 中 p5_lru 的说明。 */
+
+#define P5_LRU_EMPTY (-1)
+
+static size_t p5_lru_nb_for(size_t cap) {
+    /* 桶数取 >= 2*cap 的最小 2 的幂（负载 <= 0.5）；最小 2，
+       使极小表的桶数组也不超过条目表本身 */
+    size_t nb = 2;
+    while (nb < 2 * cap) {
+        if (nb > (SIZE_MAX >> 1)) return 0;
+        nb <<= 1;
+    }
+    return nb;
 }
-void p5_lru_put(p5_lru *c, int key, int val) {
-    for (int i = 0; i < P5_LRU; i++)
-        if (c->e[i].used && c->e[i].key == key) { c->e[i].val = val; c->e[i].tick = ++c->now; return; }
-    for (int i = 0; i < P5_LRU; i++)
-        if (!c->e[i].used) { c->e[i].key = key; c->e[i].val = val; c->e[i].tick = ++c->now; c->e[i].used = 1; return; }
-    /* 满了之后换掉最后那个，而不是最久没用的 */
-    c->e[P5_LRU - 1].key = key; c->e[P5_LRU - 1].val = val; c->e[P5_LRU - 1].tick = ++c->now;
+
+static unsigned p5_lru_shift_for(size_t nb) {
+    unsigned shift = 32;
+    while (nb > 1) { nb >>= 1; shift--; }
+    return shift;
+}
+
+int p5_lru_init_cap(p5_lru *c, size_t cap) {
+    if (!c) return 0;
+    memset(c, 0, sizeof *c);
+    c->head = c->tail = P5_LRU_EMPTY;
+    c->free_head = P5_LRU_EMPTY;
+    c->shift = 32;
+    if (cap == 0) return 1;  /* 零容量：put 不存，get 全不命中 */
+    /* 散列下标是 32 位：桶数不超过 2^32，即容量不超过 2^31 */
+    if (cap > ((size_t)1 << 31)) return 0;
+    size_t nb = p5_lru_nb_for(cap);
+    if (!nb) return 0;
+    if (cap > SIZE_MAX / sizeof(p5_lru_ent)) return 0;
+    if (nb > SIZE_MAX / sizeof(int)) return 0;
+    c->e = (p5_lru_ent *)malloc(cap * sizeof(p5_lru_ent));
+    c->b = (int *)calloc(nb, sizeof(int));
+    if (!c->e || !c->b) {
+        free(c->e); free(c->b);
+        c->e = 0; c->b = 0;
+        return 0;
+    }
+    c->cap = cap;
+    c->nb = nb;
+    c->shift = p5_lru_shift_for(nb);
+    return 1;
+}
+
+int p5_lru_init(p5_lru *c) { return p5_lru_init_cap(c, P5_LRU_DEFAULT_CAP); }
+
+void p5_lru_destroy(p5_lru *c) {
+    if (!c) return;
+    free(c->e);
+    free(c->b);
+    c->e = 0; c->b = 0;
+    c->cap = c->nb = c->n = c->used = 0;
+    c->shift = 32;
+    c->free_head = c->head = c->tail = P5_LRU_EMPTY;
+}
+
+static inline uint32_t p5_lru_ideal(const p5_lru *c, int key) {
+    return ((uint32_t)key * 2654435761u) >> c->shift;
+}
+
+/* 从 LRU 链表摘下槽位 s（不动哈希） */
+static inline void p5_lru_unlink(p5_lru *c, int s) {
+    p5_lru_ent *e = &c->e[s];
+    if (e->prev >= 0) c->e[e->prev].next = e->next; else c->head = e->next;
+    if (e->next >= 0) c->e[e->next].prev = e->prev; else c->tail = e->prev;
+}
+
+/* 把槽位 s 挂到链表头（最近使用） */
+static inline void p5_lru_link_front(p5_lru *c, int s) {
+    p5_lru_ent *e = &c->e[s];
+    e->prev = P5_LRU_EMPTY;
+    e->next = c->head;
+    if (c->head >= 0) c->e[c->head].prev = s;
+    c->head = s;
+    if (c->tail < 0) c->tail = s;
+}
+
+static inline void p5_lru_touch(p5_lru *c, int s) {
+    if (s != c->head) { p5_lru_unlink(c, s); p5_lru_link_front(c, s); }
+}
+
+/* 后移删除：清空桶 i，再把探测链上“洞落在其探测路径内”的条目前移填补。
+   删除后探测链保持连续、不带墓碑；条目表地址不变。 */
+static void p5_lru_hash_del(p5_lru *c, uint32_t i) {
+    uint32_t nb = (uint32_t)c->nb, mask = nb - 1;
+    uint32_t j = i;
+    for (uint32_t steps = 0; steps < nb; steps++) {
+        j = (j + 1) & mask;
+        int bb = c->b[j];
+        if (!bb) break;
+        uint32_t k = p5_lru_ideal(c, c->e[bb - 1].key);
+        int hole_on_path = (j > i) ? (k <= i || k > j) : (k <= i && k > j);
+        if (hole_on_path) {
+            c->b[i] = bb;
+            c->e[bb - 1].bpos = (int)i;
+            i = j;
+        }
+    }
+    c->b[i] = 0;
+}
+
+static void p5_lru_release(p5_lru *c, int s) {
+    p5_lru_unlink(c, s);
+    p5_lru_hash_del(c, (uint32_t)c->e[s].bpos);
+    c->e[s].next = c->free_head;
+    c->free_head = s;
+    c->n--;
+}
+
+int p5_lru_put(p5_lru *c, int key, int val) {
+    if (!c || c->cap == 0) return 0;
+    uint32_t mask = (uint32_t)c->nb - 1;
+    uint32_t i = p5_lru_ideal(c, key);
+    for (;;) {
+        int bb = c->b[i];
+        if (!bb) break;
+        p5_lru_ent *e = &c->e[bb - 1];
+        if (e->key == key) {          /* 命中：改值并置为最近使用 */
+            e->val = val;
+            p5_lru_touch(c, bb - 1);
+            c->puts++;
+            return 1;
+        }
+        i = (i + 1) & mask;
+    }
+    int slot;
+    if (c->n < c->cap) {
+        slot = (c->free_head >= 0) ? c->free_head : (int)c->used++;
+        if (c->free_head >= 0) c->free_head = c->e[slot].next;
+    } else {
+        /* 装满：淘汰最久未用（tail），空出的槽位复用 */
+        slot = c->tail;
+        p5_lru_release(c, slot);
+        c->evictions++;
+        i = p5_lru_ideal(c, key);
+        while (c->b[i]) i = (i + 1) & mask;
+    }
+    p5_lru_ent *e = &c->e[slot];
+    e->key = key;
+    e->val = val;
+    e->bpos = (int)i;
+    p5_lru_link_front(c, slot);
+    c->b[i] = slot + 1;
+    c->n++;
+    c->puts++;
+    return 1;
+}
+
+int p5_lru_get_info(p5_lru *c, int key, int *val, size_t *slot, size_t *bucket) {
+    if (!c || c->cap == 0) { if (c) c->misses++; return 0; }
+    uint32_t mask = (uint32_t)c->nb - 1;
+    uint32_t i = p5_lru_ideal(c, key);
+    for (;;) {
+        int bb = c->b[i];
+        if (!bb) { c->misses++; return 0; }
+        p5_lru_ent *e = &c->e[bb - 1];
+        if (e->key == key) {
+            if (val) *val = e->val;
+            if (slot) *slot = (size_t)(bb - 1);
+            if (bucket) *bucket = (size_t)i;
+            p5_lru_touch(c, bb - 1);
+            c->hits++;
+            return 1;
+        }
+        i = (i + 1) & mask;
+    }
+}
+
+int p5_lru_get(p5_lru *c, int key, int *val) {
+    return p5_lru_get_info(c, key, val, 0, 0);
+}
+
+int p5_lru_peek(const p5_lru *c, int key, int *val) {
+    if (!c || c->cap == 0) return 0;
+    uint32_t mask = (uint32_t)c->nb - 1;
+    uint32_t i = p5_lru_ideal(c, key);
+    for (;;) {
+        int bb = c->b[i];
+        if (!bb) return 0;
+        p5_lru_ent *e = &c->e[bb - 1];
+        if (e->key == key) { if (val) *val = e->val; return 1; }
+        i = (i + 1) & mask;
+    }
+}
+
+int p5_lru_contains(const p5_lru *c, int key) { return p5_lru_peek(c, key, 0); }
+
+int p5_lru_remove(p5_lru *c, int key) {
+    if (!c || c->cap == 0) return 0;
+    uint32_t mask = (uint32_t)c->nb - 1;
+    uint32_t i = p5_lru_ideal(c, key);
+    for (;;) {
+        int bb = c->b[i];
+        if (!bb) return 0;
+        p5_lru_ent *e = &c->e[bb - 1];
+        if (e->key == key) { p5_lru_release(c, bb - 1); return 1; }
+        i = (i + 1) & mask;
+    }
+}
+
+void p5_lru_clear(p5_lru *c) {
+    if (!c) return;
+    memset(c->b, 0, c->nb * sizeof(int));
+    c->n = c->used = 0;
+    c->free_head = c->head = c->tail = P5_LRU_EMPTY;
+}
+
+size_t p5_lru_put_batch(p5_lru *c, const int *keys, const int *vals, size_t n) {
+    if (!c || !keys || !vals) return 0;
+    size_t done = 0;
+    for (size_t i = 0; i < n; i++) done += (size_t)p5_lru_put(c, keys[i], vals[i]);
+    return done;
+}
+
+size_t p5_lru_get_batch(p5_lru *c, const int *keys, int *vals, size_t n) {
+    if (!c || !keys || !vals) return 0;
+    size_t hits = 0;
+    for (size_t i = 0; i < n; i++) hits += (size_t)p5_lru_get(c, keys[i], &vals[i]);
+    return hits;
+}
+
+size_t p5_lru_get_batch_info(p5_lru *c, const int *keys, int *vals,
+                             int *slots, int *buckets, size_t n) {
+    if (!c || !keys) return 0;
+    size_t hits = 0;
+    for (size_t i = 0; i < n; i++) {
+        size_t s = 0, b = 0;
+        if (p5_lru_get_info(c, keys[i], vals ? &vals[i] : 0,
+                            (slots || buckets) ? &s : 0,
+                            (slots || buckets) ? &b : 0)) {
+            hits++;
+            if (slots) slots[i] = (int)s;
+            if (buckets) buckets[i] = (int)b;
+        } else {
+            if (slots) slots[i] = -1;
+            if (buckets) buckets[i] = -1;
+        }
+    }
+    return hits;
+}
+
+size_t p5_lru_len(const p5_lru *c) { return c ? c->n : 0; }
+size_t p5_lru_capacity(const p5_lru *c) { return c ? c->cap : 0; }
+size_t p5_lru_buckets(const p5_lru *c) { return c ? c->nb : 0; }
+size_t p5_lru_table_bytes(const p5_lru *c) { return c ? c->cap * sizeof(p5_lru_ent) : 0; }
+size_t p5_lru_aux_bytes(const p5_lru *c) { return c ? c->nb * sizeof(int) : 0; }
+size_t p5_lru_heap_bytes(const p5_lru *c) { return p5_lru_table_bytes(c) + p5_lru_aux_bytes(c); }
+unsigned long long p5_lru_puts(const p5_lru *c) { return c ? c->puts : 0; }
+unsigned long long p5_lru_hits(const p5_lru *c) { return c ? c->hits : 0; }
+unsigned long long p5_lru_misses(const p5_lru *c) { return c ? c->misses : 0; }
+unsigned long long p5_lru_evictions(const p5_lru *c) { return c ? c->evictions : 0; }
+
+/* ---- 旧慢路径：线性扫描、tick 记时，仅作基准对照 ---- */
+int p5_lru_slow_init(p5_lru_slow *c, size_t cap) {
+    memset(c, 0, sizeof *c);
+    if (cap == 0) return 1;
+    c->e = (p5_lent_slow *)calloc(cap, sizeof(p5_lent_slow));
+    if (!c->e) return 0;
+    c->cap = cap;
+    return 1;
+}
+
+void p5_lru_slow_destroy(p5_lru_slow *c) {
+    if (!c) return;
+    free(c->e);
+    c->e = 0;
+    c->cap = c->n = c->now = 0;
+}
+
+void p5_lru_slow_put(p5_lru_slow *c, int key, int val) {
+    if (!c || c->cap == 0) return;
+    for (size_t i = 0; i < c->cap; i++)
+        if (c->e[i].used && c->e[i].key == key) {
+            c->e[i].val = val; c->e[i].tick = ++c->now; return;
+        }
+    for (size_t i = 0; i < c->cap; i++)
+        if (!c->e[i].used) {
+            c->e[i].key = key; c->e[i].val = val;
+            c->e[i].tick = ++c->now; c->e[i].used = 1; c->n++; return;
+        }
+    size_t victim = 0;
+    unsigned oldest = c->e[0].tick;
+    for (size_t i = 1; i < c->cap; i++)
+        if (c->e[i].tick < oldest) { oldest = c->e[i].tick; victim = i; }
+    c->e[victim].key = key; c->e[victim].val = val;
+    c->e[victim].tick = ++c->now;
+}
+
+int p5_lru_slow_get(p5_lru_slow *c, int key, int *val) {
+    if (!c || c->cap == 0) return 0;
+    for (size_t i = 0; i < c->cap; i++)
+        if (c->e[i].used && c->e[i].key == key) {
+            c->e[i].tick = ++c->now;
+            if (val) *val = c->e[i].val;
+            return 1;
+        }
+    return 0;
 }
 
 void p5_mat_transpose(const double *a, double *out, size_t n) {
