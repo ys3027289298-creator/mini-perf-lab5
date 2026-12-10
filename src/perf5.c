@@ -1,6 +1,7 @@
 #include "perf5.h"
 #include <string.h>
 #include <stdlib.h>
+#include <stdint.h>
 
 void p5_copy(void *dst, const void *src, size_t n) {
     unsigned char *d = (unsigned char *)dst;
@@ -186,6 +187,159 @@ int p5_queue_pop(p5_queue *q, int *out) {
     *out = q->a[q->head % q->cap]; q->head++; return 1;
 }
 size_t p5_queue_len(const p5_queue *q) { return q->tail - q->head; }
+size_t p5_queue_room(const p5_queue *q) { return q->cap - (q->tail - q->head); }
+
+/* ================= 高性能环形队列（服务端任务路径热路径） =================
+ * 语义与上面的单条实现完全一致：定容、FIFO、推满返回失败且状态不变。
+ * head/tail 是自 0 单调递增的虚拟下标，只有取环内落点时才 % cap；
+ * 批量路径只算一次起点，跨环尾拆成“尾段 + 头段”最多两段，每段一次原生
+ * 拷贝，不逐元素取模、不逐元素过 FFI。一百万 / 一千万个元素都只是
+ * 一次 push_batch + 一次 pop_batch（合计两次数据封送）。
+ * 整批入队全有或全无：剩余容量放不下整批时返回 0，队列一个元素都不变。 */
+
+/* 内核侧真实的批量封送账本：每进入一次批量函数 +1。验收脚本在探针前清零，
+ * 然后用它独立核对“整批只过两次封送”，不依赖 Python 包装层自报。 */
+static unsigned long p5_q_batch_in_calls = 0;
+static unsigned long p5_q_batch_out_calls = 0;
+void p5_queue_reset_marshal_counters(void) {
+    p5_q_batch_in_calls = 0;
+    p5_q_batch_out_calls = 0;
+}
+unsigned long p5_queue_marshal_in_calls(void)  { return p5_q_batch_in_calls; }
+unsigned long p5_queue_marshal_out_calls(void) { return p5_q_batch_out_calls; }
+unsigned long p5_queue_marshal_calls(void) {
+    return p5_q_batch_in_calls + p5_q_batch_out_calls;
+}
+
+#if defined(__x86_64__) || defined(__i386__)
+#include <emmintrin.h>   /* SSE2：x86-64 基线 */
+#if defined(__GNUC__)
+#include <immintrin.h>
+#define P5_Q_HAVE_AVX2 1
+#endif
+#endif
+
+/* 段达到该字节数才改用非临时流式存储；可用 -DP5_QUEUE_NT_MIN_BYTES 覆盖。 */
+#ifndef P5_QUEUE_NT_MIN_BYTES
+#define P5_QUEUE_NT_MIN_BYTES ((size_t)4 << 20)
+#endif
+
+#if defined(__x86_64__) || defined(__i386__)
+/* SSE2 流式拷贝：目标先对齐到 16B，主体每轮 128B（8 条 16B 流存）。 */
+static void p5_q_stream_sse2(unsigned char *d, const unsigned char *s, size_t n) {
+    size_t head = (16 - ((size_t)(uintptr_t)d & 15)) & 15;
+    if (head > n) head = n;
+    while (head--) *d++ = *s++;
+    size_t nb = n & ~(size_t)127;
+    for (size_t i = 0; i < nb; i += 128) {
+        __m128i a0 = _mm_loadu_si128((const __m128i *)(s + i));
+        __m128i a1 = _mm_loadu_si128((const __m128i *)(s + i + 16));
+        __m128i a2 = _mm_loadu_si128((const __m128i *)(s + i + 32));
+        __m128i a3 = _mm_loadu_si128((const __m128i *)(s + i + 48));
+        __m128i a4 = _mm_loadu_si128((const __m128i *)(s + i + 64));
+        __m128i a5 = _mm_loadu_si128((const __m128i *)(s + i + 80));
+        __m128i a6 = _mm_loadu_si128((const __m128i *)(s + i + 96));
+        __m128i a7 = _mm_loadu_si128((const __m128i *)(s + i + 112));
+        _mm_stream_si128((__m128i *)(d + i), a0);
+        _mm_stream_si128((__m128i *)(d + i + 16), a1);
+        _mm_stream_si128((__m128i *)(d + i + 32), a2);
+        _mm_stream_si128((__m128i *)(d + i + 48), a3);
+        _mm_stream_si128((__m128i *)(d + i + 64), a4);
+        _mm_stream_si128((__m128i *)(d + i + 80), a5);
+        _mm_stream_si128((__m128i *)(d + i + 96), a6);
+        _mm_stream_si128((__m128i *)(d + i + 112), a7);
+    }
+    d += nb; s += nb; n -= nb;
+    if (n) memcpy(d, s, n);
+    _mm_sfence();
+}
+
+#if defined(P5_Q_HAVE_AVX2)
+/* AVX2 流式拷贝：目标先对齐到 32B，主体每轮 256B（8 条 32B 流存）。 */
+__attribute__((target("avx2")))
+static void p5_q_stream_avx2(unsigned char *d, const unsigned char *s, size_t n) {
+    size_t head = (32 - ((size_t)(uintptr_t)d & 31)) & 31;
+    if (head > n) head = n;
+    while (head--) *d++ = *s++;
+    size_t nb = n & ~(size_t)255;
+    for (size_t i = 0; i < nb; i += 256) {
+        __m256i a0 = _mm256_loadu_si256((const __m256i *)(s + i));
+        __m256i a1 = _mm256_loadu_si256((const __m256i *)(s + i + 32));
+        __m256i a2 = _mm256_loadu_si256((const __m256i *)(s + i + 64));
+        __m256i a3 = _mm256_loadu_si256((const __m256i *)(s + i + 96));
+        __m256i a4 = _mm256_loadu_si256((const __m256i *)(s + i + 128));
+        __m256i a5 = _mm256_loadu_si256((const __m256i *)(s + i + 160));
+        __m256i a6 = _mm256_loadu_si256((const __m256i *)(s + i + 192));
+        __m256i a7 = _mm256_loadu_si256((const __m256i *)(s + i + 224));
+        _mm256_stream_si256((__m256i *)(d + i), a0);
+        _mm256_stream_si256((__m256i *)(d + i + 32), a1);
+        _mm256_stream_si256((__m256i *)(d + i + 64), a2);
+        _mm256_stream_si256((__m256i *)(d + i + 96), a3);
+        _mm256_stream_si256((__m256i *)(d + i + 128), a4);
+        _mm256_stream_si256((__m256i *)(d + i + 160), a5);
+        _mm256_stream_si256((__m256i *)(d + i + 192), a6);
+        _mm256_stream_si256((__m256i *)(d + i + 224), a7);
+    }
+    d += nb; s += nb; n -= nb;
+    if (n) memcpy(d, s, n);
+    _mm_sfence();
+}
+
+static int p5_q_cpu_has_avx2(void) {
+    static int cached = -1;
+    if (cached < 0) {
+        __builtin_cpu_init();
+        cached = __builtin_cpu_supports("avx2") ? 1 : 0;
+    }
+    return cached;
+}
+#endif /* P5_Q_HAVE_AVX2 */
+#endif /* x86 */
+
+/* 小/中段走 libc memcpy（glibc 在 Zen 上的 ERMS/AVX 搬运已接近带宽上限，
+ * 且复用时目标行常在缓存里）；超大段用非临时流存，绕开目标行的 RFO。 */
+static void p5_q_copy(void *dst, const void *src, size_t nbytes) {
+    if (nbytes >= P5_QUEUE_NT_MIN_BYTES) {
+#if defined(P5_Q_HAVE_AVX2)
+        if (p5_q_cpu_has_avx2()) { p5_q_stream_avx2((unsigned char *)dst,
+                                                    (const unsigned char *)src, nbytes); return; }
+#endif
+#if defined(__x86_64__) || defined(__i386__)
+        p5_q_stream_sse2((unsigned char *)dst, (const unsigned char *)src, nbytes);
+        return;
+#endif
+    }
+    memcpy(dst, src, nbytes);
+}
+
+size_t p5_queue_push_batch(p5_queue *q, const int *xs, size_t n) {
+    p5_q_batch_in_calls++;
+    if (q == 0 || xs == 0 || n == 0) return 0;
+    size_t len = q->tail - q->head;
+    if (n > q->cap - len) return 0;              /* 放不下：整批失败，状态不变 */
+    size_t start = q->tail % q->cap;
+    size_t seg = q->cap - start;               /* 到环尾的连续段长度（元素数） */
+    if (seg > n) seg = n;
+    p5_q_copy(q->a + start, xs, seg * sizeof(int));
+    if (n > seg) p5_q_copy(q->a, xs + seg, (n - seg) * sizeof(int));
+    q->tail += n;
+    return n;
+}
+
+size_t p5_queue_pop_batch(p5_queue *q, int *out, size_t m) {
+    p5_q_batch_out_calls++;
+    if (q == 0 || out == 0 || m == 0) return 0;
+    size_t len = q->tail - q->head;
+    if (m > len) m = len;
+    if (m == 0) return 0;
+    size_t start = q->head % q->cap;
+    size_t seg = q->cap - start;
+    if (seg > m) seg = m;
+    memcpy(out, q->a + start, seg * sizeof(int));
+    if (m > seg) memcpy(out + seg, q->a, (m - seg) * sizeof(int));
+    q->head += m;
+    return m;
+}
 
 void p5_tree_init(p5_tree *t) { t->root = -1; t->used = 0; for (int i = 0; i < P5_TN; i++) t->n[i].used = 0; }
 int p5_tree_insert(p5_tree *t, int key) {

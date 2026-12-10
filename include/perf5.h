@@ -65,6 +65,17 @@ void   p5_queue_init(p5_queue *q, int *buf, size_t cap);
 int    p5_queue_push(p5_queue *q, int v);
 int    p5_queue_pop(p5_queue *q, int *out);
 size_t p5_queue_len(const p5_queue *q);
+size_t p5_queue_room(const p5_queue *q);
+/* 整批入队：整段连续 int 一次进环（跨环尾最多两段拷贝）。
+ * 全部放下返回 n；放不下则全有或全无、一个不入队并返回 0（推满返回失败）。 */
+size_t p5_queue_push_batch(p5_queue *q, const int *xs, size_t n);
+/* 整批出队：至多 m 个，FIFO 写入 out，返回实际出队个数。 */
+size_t p5_queue_pop_batch(p5_queue *q, int *out, size_t m);
+/* 内核侧批量封送计数：每次进入批量函数 +1，供验收独立核对“整批两次封送”。 */
+void   p5_queue_reset_marshal_counters(void);
+unsigned long p5_queue_marshal_in_calls(void);
+unsigned long p5_queue_marshal_out_calls(void);
+unsigned long p5_queue_marshal_calls(void);
 
 /* ---- 第二批：二叉搜索树 ---- */
 #define P5_TN 64

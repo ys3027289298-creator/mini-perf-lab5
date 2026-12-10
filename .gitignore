@@ -3,3 +3,12 @@ build/
 *.so
 *.d
 __pycache__/
+*.pyc
+# 服务运行期 SQLite 任务库（ schema 与代码在仓内，库文件本地生成）
+server/data/*.db
+server/data/*.db-journal
+server/data/*.db-wal
+server/data/*.db-shm
+# 本地临时/核心转储
+*.core
+core.*

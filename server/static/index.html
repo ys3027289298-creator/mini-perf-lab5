@@ -1,0 +1,470 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>p5_queue · 服务端队列积压监控</title>
+<style>
+  /* 颜色令牌取自 dataviz 已校验参考调色板（浅色/深色各一套，不做自动反色） */
+  :root {
+    --page: #f9f9f7; --surface: #fcfcfb; --surface-2: #f4f3ef;
+    --ink: #0b0b0b; --ink-2: #52514e; --muted: #898781;
+    --hairline: #e1e0d9; --baseline: #c3c2b7;
+    --blue: #2a78d6; --blue-strong: #1c5cab; --blue-soft: #cde2fb;
+    --good-text: #006300; --good-bg: #e4f3e4; --good-line: #bfe0bf;
+    --warn-text: #8a6100; --warn-bg: #fdf3dd; --warn-line: #f0d9a0;
+    --crit-text: #b3261e; --crit-bg: #fdecea; --crit-line: #f3c2bd;
+    --shadow: 0 1px 2px rgba(11,11,11,.05), 0 4px 16px rgba(11,11,11,.06);
+    --radius: 12px;
+  }
+  [data-theme="dark"] {
+    --page: #0d0d0d; --surface: #1a1a19; --surface-2: #242422;
+    --ink: #f0efec; --ink-2: #c3c2b7; --muted: #898781;
+    --hairline: #2c2c2a; --baseline: #383835;
+    --blue: #3987e5; --blue-strong: #6da7ec; --blue-soft: #1c3a5e;
+    --good-text: #0ca30c; --good-bg: #16291a; --good-line: #274a2c;
+    --warn-text: #fab219; --warn-bg: #2c2410; --warn-line: #4a3c14;
+    --crit-text: #e66767; --crit-bg: #2e1716; --crit-line: #4d2422;
+    --shadow: 0 1px 2px rgba(0,0,0,.4), 0 6px 24px rgba(0,0,0,.35);
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; padding: 0; }
+  body {
+    background: var(--page); color: var(--ink);
+    font: 14px/1.55 -apple-system, "Segoe UI", "PingFang SC",
+          "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif;
+    -webkit-font-smoothing: antialiased;
+  }
+  .wrap { max-width: 1180px; margin: 0 auto; padding: 24px 20px 64px; }
+  header.top { display: flex; align-items: flex-start; gap: 16px; flex-wrap: wrap; margin-bottom: 20px; }
+  .title-block { flex: 1 1 320px; min-width: 260px; }
+  h1 { font-size: 20px; margin: 0 0 4px; letter-spacing: .2px; }
+  .subtitle { color: var(--ink-2); font-size: 13px; margin: 0; }
+  .toolbar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  button, select, input {
+    font: inherit; color: var(--ink);
+    border: 1px solid var(--baseline); background: var(--surface);
+    border-radius: 8px; padding: 7px 12px; outline: none;
+  }
+  button { cursor: pointer; transition: background .12s, border-color .12s, transform .04s; }
+  button:hover { border-color: var(--blue); }
+  button:active { transform: translateY(1px); }
+  button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px solid var(--blue); outline-offset: 1px; }
+  button.primary { background: var(--blue); border-color: var(--blue); color: #fff; font-weight: 600; }
+  button.primary:hover { background: var(--blue-strong); border-color: var(--blue-strong); }
+  button.ghost { background: transparent; }
+  button.danger { color: var(--crit-text); border-color: var(--crit-line); background: var(--crit-bg); }
+  button.sm { padding: 4px 9px; font-size: 12.5px; border-radius: 7px; }
+  input[type="number"] { width: 96px; }
+  input[type="text"] { width: 150px; }
+  .switch { display: inline-flex; align-items: center; gap: 6px; color: var(--ink-2); font-size: 13px; user-select: none; }
+  .pill { display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; border-radius: 999px;
+         font-size: 12.5px; font-weight: 600; border: 1px solid var(--hairline); background: var(--surface); color: var(--ink-2); }
+  .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--muted); display: inline-block; }
+  .pill.live .dot { background: var(--good-text); box-shadow: 0 0 0 3px var(--good-bg); }
+  .pill.off .dot { background: var(--muted); }
+
+  .tiles { display: grid; grid-template-columns: repeat(4, 1fr); gap: 14px; margin-bottom: 18px; }
+  .tile { background: var(--surface); border: 1px solid var(--hairline); border-radius: var(--radius);
+          padding: 16px 18px; box-shadow: var(--shadow); }
+  .tile .label { color: var(--ink-2); font-size: 12.5px; margin-bottom: 6px; }
+  .tile .value { font-size: 28px; font-weight: 700; letter-spacing: -.5px; font-variant-numeric: tabular-nums; }
+  .tile .sub { color: var(--muted); font-size: 12px; margin-top: 4px; }
+
+  .panel { background: var(--surface); border: 1px solid var(--hairline); border-radius: var(--radius);
+           box-shadow: var(--shadow); margin-bottom: 18px; overflow: hidden; }
+  .panel-head { display: flex; align-items: center; gap: 12px; padding: 14px 18px;
+                border-bottom: 1px solid var(--hairline); flex-wrap: wrap; }
+  .panel-head h2 { font-size: 15px; margin: 0; flex: 1 1 auto; }
+  .panel-head .hint { color: var(--muted); font-size: 12.5px; }
+  .create-row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+
+  .table-scroll { overflow-x: auto; }
+  table { width: 100%; border-collapse: collapse; min-width: 920px; }
+  th, td { text-align: left; padding: 12px 14px; border-bottom: 1px solid var(--hairline); vertical-align: middle; }
+  th { font-size: 12px; color: var(--muted); font-weight: 600; white-space: nowrap; background: var(--surface-2); }
+  tbody tr:last-child td { border-bottom: none; }
+  tbody tr { transition: background .12s; }
+  tbody tr:hover { background: var(--surface-2); }
+  .qname { font-weight: 700; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 13.5px; }
+  .hero-num { font-size: 20px; font-weight: 700; font-variant-numeric: tabular-nums; }
+  .cap-num { color: var(--muted); font-size: 12.5px; font-variant-numeric: tabular-nums; }
+  .bar-cell { min-width: 190px; }
+  .bar-track { position: relative; height: 10px; background: var(--surface-2); border: 1px solid var(--hairline);
+               border-radius: 999px; overflow: hidden; }
+  .bar-fill { position: absolute; left: 0; top: 0; bottom: 0; border-radius: 999px;
+              background: var(--blue); transition: width .25s ease, background .2s; }
+  .bar-fill.full { background: var(--crit-text); }
+  .bar-meta { display: flex; justify-content: space-between; gap: 8px; margin-top: 5px;
+              font-size: 12px; color: var(--ink-2); font-variant-numeric: tabular-nums; }
+  .badge { display: inline-flex; align-items: center; gap: 5px; padding: 3px 9px; border-radius: 999px;
+           font-size: 12px; font-weight: 600; border: 1px solid; white-space: nowrap; }
+  .badge.good { color: var(--good-text); background: var(--good-bg); border-color: var(--good-line); }
+  .badge.crit { color: var(--crit-text); background: var(--crit-bg); border-color: var(--crit-line); }
+  .badge.warn { color: var(--warn-text); background: var(--warn-bg); border-color: var(--warn-line); }
+  .badge .ic { font-size: 12px; line-height: 1; }
+  .counts { font-size: 12.5px; color: var(--ink-2); font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .counts b { color: var(--ink); font-weight: 600; }
+  .row-actions { display: flex; gap: 6px; flex-wrap: wrap; }
+  .empty { padding: 40px 20px; text-align: center; color: var(--muted); }
+  .detail-row td { background: var(--surface-2); }
+  .tasks { padding: 6px 4px 10px; }
+  .tasks table { min-width: 560px; }
+  .tasks th { background: transparent; }
+  .tasks .tag-done { color: var(--good-text); font-weight: 600; }
+  .tasks .tag-pending { color: var(--warn-text); font-weight: 600; }
+  .muted { color: var(--muted); }
+  #toast { position: fixed; right: 20px; bottom: 20px; max-width: 420px; display: flex; flex-direction: column; gap: 8px; z-index: 50; }
+  .toast-item { background: var(--surface); border: 1px solid var(--hairline); border-left: 4px solid var(--blue);
+                border-radius: 10px; padding: 10px 14px; box-shadow: var(--shadow); font-size: 13px;
+                animation: slidein .18s ease; }
+  .toast-item.err { border-left-color: var(--crit-text); }
+  .toast-item.ok { border-left-color: var(--good-text); }
+  @keyframes slidein { from { transform: translateY(8px); opacity: 0; } to { transform: none; opacity: 1; } }
+  #tip { position: fixed; pointer-events: none; z-index: 60; display: none;
+         background: var(--ink); color: var(--page); font-size: 12px; padding: 5px 9px; border-radius: 7px;
+         white-space: nowrap; box-shadow: var(--shadow); }
+  .banner { display: none; margin-bottom: 14px; padding: 10px 14px; border-radius: 10px;
+            background: var(--crit-bg); border: 1px solid var(--crit-line); color: var(--crit-text); font-size: 13px; }
+  .footer-note { color: var(--muted); font-size: 12.5px; margin-top: 8px; line-height: 1.7; }
+  code { background: var(--surface-2); border: 1px solid var(--hairline); border-radius: 5px; padding: 1px 6px; font-size: 12px; }
+  @media (max-width: 900px) { .tiles { grid-template-columns: repeat(2, 1fr); } }
+  @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header class="top">
+    <div class="title-block">
+      <h1>p5_queue 服务端任务队列 · 积压监控</h1>
+      <p class="subtitle">C 环形内核（整批两次封送）＋ SQLite 任务表 · 前端按 <code>GET /api/queues</code> 查看每个队列积压</p>
+    </div>
+    <div class="toolbar">
+      <span id="workerPill" class="pill off"><span class="dot"></span><span id="workerText">消费线程未启动</span></span>
+      <label class="switch"><input type="checkbox" id="autoRefresh" checked> 2s 自动刷新</label>
+      <button class="ghost sm" id="themeBtn" type="button">深色模式</button>
+      <button class="sm" id="refreshBtn" type="button">立即刷新</button>
+    </div>
+  </header>
+
+  <div id="banner" class="banner"></div>
+
+  <section class="tiles" aria-label="总体指标">
+    <div class="tile"><div class="label">队列数</div><div class="value" id="tileQueues">–</div><div class="sub">命名队列</div></div>
+    <div class="tile"><div class="label">总积压深度（C 环实时）</div><div class="value" id="tileDepth">–</div><div class="sub" id="tileDepthSub">各队列 depth 之和</div></div>
+    <div class="tile"><div class="label">任务表 pending 总数</div><div class="value" id="tilePending">–</div><div class="sub">SQLite task 表待处理行</div></div>
+    <div class="tile"><div class="label">累计拒绝（推满失败）</div><div class="value" id="tileRejected">–</div><div class="sub">全有或全无，返回失败</div></div>
+  </section>
+
+  <section class="panel">
+    <div class="panel-head">
+      <h2>每个队列积了多少</h2>
+      <span class="hint">条长 = 利用率 depth / capacity；数值为 C 环长度，与任务表 pending 行数交叉核对</span>
+    </div>
+    <div class="table-scroll">
+      <table>
+        <thead>
+          <tr>
+            <th scope="col">队列</th>
+            <th scope="col">积压深度</th>
+            <th scope="col" style="min-width:210px">容量 / 利用率</th>
+            <th scope="col">DB 待处理</th>
+            <th scope="col">一致性</th>
+            <th scope="col">入队 / 出队 / 拒绝</th>
+            <th scope="col">操作</th>
+          </tr>
+        </thead>
+        <tbody id="queueBody">
+          <tr><td colspan="7" class="empty">加载中…</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <section class="panel">
+    <div class="panel-head">
+      <h2>新建队列</h2>
+      <div class="create-row">
+        <input type="text" id="newName" placeholder="队列名，如 jobs" maxlength="64" aria-label="新队列名">
+        <input type="number" id="newCap" value="100000" min="1" max="10000000" aria-label="容量">
+        <button class="primary sm" id="createBtn" type="button">创建</button>
+      </div>
+    </div>
+    <div class="panel-head" style="border-bottom:none">
+      <h2 style="font-size:14px">后台消费</h2>
+      <span class="hint">启动后按批次自动 <code>drain</code>（整批弹出并把任务标记 done）</span>
+      <div class="create-row">
+        <input type="number" id="workerInterval" value="0.2" step="0.1" min="0.02" style="width:84px" aria-label="轮询间隔秒">
+        <input type="number" id="workerBatch" value="8192" min="1" max="10000000" style="width:110px" aria-label="每批弹出上限">
+        <button class="primary sm" id="workerStartBtn" type="button">启动消费</button>
+        <button class="sm" id="workerStopBtn" type="button">停止</button>
+      </div>
+    </div>
+  </section>
+
+  <p class="footer-note">
+    判据复现：<code>make test</code>（C 契约 31 万+ 检查）· <code>make pythontest</code> ·
+    <code>make accept</code>（1 万/10 万/100 万/1000 万四档验收，写 artifacts/queue_acceptance.json）·
+    <code>./verify.sh</code> 一键全量闸门。服务接口：<code>GET /api/queues</code>、
+    <code>POST /api/queues/&lt;name&gt;/enqueue</code>、<code>POST /api/queues/&lt;name&gt;/drain</code>。
+  </p>
+</div>
+
+<div id="tip" role="tooltip"></div>
+<div id="toast" aria-live="polite"></div>
+
+<script>
+(function () {
+  "use strict";
+  var $ = function (id) { return document.getElementById(id); };
+  var body = $("queueBody"), tip = $("tip"), toastBox = $("toast");
+  var expanded = {};   // name -> bool 展开最近任务
+  var timer = null;
+  var fmt = function (n) { return (n == null ? "–" : Number(n).toLocaleString("zh-CN")); };
+
+  // ---------------- 主题（浅色/深色独立令牌，记忆选择；?theme=dark/light 可强制） ----------------
+  function initialTheme() {
+    var q = new URLSearchParams(location.search).get("theme");
+    if (q === "dark" || q === "light") return q;
+    var saved = localStorage.getItem("p5q-theme");
+    if (saved === "dark" || saved === "light") return saved;
+    return window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+  }
+  var theme = initialTheme();
+  function applyTheme(t) {
+    theme = t;
+    document.documentElement.setAttribute("data-theme", t);
+    $("themeBtn").textContent = t === "dark" ? "浅色模式" : "深色模式";
+  }
+  applyTheme(theme);
+  $("themeBtn").addEventListener("click", function () {
+    var next = theme === "dark" ? "light" : "dark";
+    localStorage.setItem("p5q-theme", next);
+    applyTheme(next);
+  });
+
+  // ---------------- 轻量提示 ----------------
+  function showTip(text, x, y) {
+    tip.textContent = text; tip.style.display = "block";
+    var r = tip.getBoundingClientRect();
+    var left = Math.min(x + 12, window.innerWidth - r.width - 8);
+    var top = y - r.height - 10;
+    if (top < 8) top = y + 16;
+    tip.style.left = left + "px"; tip.style.top = top + "px";
+  }
+  function hideTip() { tip.style.display = "none"; }
+  document.addEventListener("mousemove", function (e) {
+    var t = e.target.closest && e.target.closest("[data-tip]");
+    if (t) showTip(t.getAttribute("data-tip"), e.clientX, e.clientY); else hideTip();
+  });
+
+  function toast(msg, kind) {
+    var el = document.createElement("div");
+    el.className = "toast-item" + (kind ? " " + kind : "");
+    el.textContent = msg;
+    toastBox.appendChild(el);
+    setTimeout(function () { el.style.opacity = "0"; el.style.transition = "opacity .3s"; }, 3600);
+    setTimeout(function () { el.remove(); }, 4000);
+  }
+
+  function api(method, path, payload) {
+    var opt = { method: method, headers: {} };
+    if (payload !== undefined) {
+      opt.headers["Content-Type"] = "application/json";
+      opt.body = JSON.stringify(payload);
+    }
+    return fetch(path, opt).then(function (r) {
+      return r.json().catch(function () { return {}; }).then(function (j) {
+        return { status: r.status, json: j };
+      });
+    });
+  }
+
+  // ---------------- 渲染 ----------------
+  function badge(ok, text, kind) {
+    return '<span class="badge ' + (kind || (ok ? "good" : "crit")) + '"><span class="ic">' +
+           (ok ? "✓" : "✕") + '</span>' + text + "</span>";
+  }
+
+  function renderTasks(name, tasks) {
+    if (!tasks || !tasks.length) return '<div class="tasks muted" style="padding:14px 18px">暂无最近任务</div>';
+    var rows = tasks.map(function (t) {
+      var st = t.status === "done" ? '<span class="tag-done">done</span>'
+             : t.status === "cleared" ? '<span class="muted">cleared</span>'
+             : '<span class="tag-pending">pending</span>';
+      return "<tr><td>" + escapeHtml(t.task_id) + "</td><td>" + fmt(t.seq) +
+             "</td><td>" + fmt(t.value) + "</td><td>" + st + "</td><td class='muted'>" +
+             escapeHtml(t.created_at || "") + "</td></tr>";
+    }).join("");
+    return '<div class="tasks"><table><thead><tr><th>task_id</th><th>seq</th><th>value</th>' +
+           "<th>状态</th><th>创建时间</th></tr></thead><tbody>" + rows +
+           "</tbody></table></div>";
+  }
+
+  function escapeHtml(s) {
+    return String(s == null ? "" : s).replace(/[&<>"']/g, function (c) {
+      return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c];
+    });
+  }
+
+  function render(data) {
+    var qs = data.queues || [];
+    $("workerPill").className = "pill " + (data.worker_running ? "live" : "off");
+    $("workerText").textContent = data.worker_running ? "消费线程运行中" : "消费线程未启动";
+
+    var totalDepth = qs.reduce(function (a, q) { return a + q.depth; }, 0);
+    var totalPending = qs.reduce(function (a, q) { return a + q.pending_in_db; }, 0);
+    var totalRej = qs.reduce(function (a, q) { return a + q.rejected; }, 0);
+    $("tileQueues").textContent = fmt(qs.length);
+    $("tileDepth").textContent = fmt(totalDepth);
+    $("tilePending").textContent = fmt(totalPending);
+    $("tileRejected").textContent = fmt(totalRej);
+    $("tileDepthSub").textContent = qs.length ? "单队列容量合计 " + fmt(qs.reduce(function (a, q) { return a + q.capacity; }, 0)) : "";
+
+    if (!qs.length) {
+      body.innerHTML = '<tr><td colspan="7" class="empty">还没有队列，先在下方创建一个。</td></tr>';
+      return;
+    }
+
+    body.innerHTML = qs.map(function (q) {
+      var pct = q.capacity ? q.depth / q.capacity : 0;
+      var pctText = (pct * 100).toFixed(2) + "%";
+      var full = q.depth >= q.capacity && q.capacity > 0;
+      var barCls = "bar-fill" + (full ? " full" : "");
+      var tip = q.queue + "：积压 " + fmt(q.depth) + " / 容量 " + fmt(q.capacity) +
+                "（" + pctText + "）；DB pending " + fmt(q.pending_in_db);
+      var consist = q.consistent
+        ? badge(true, "环=表 一致", "good")
+        : badge(false, "不一致", "crit");
+      var fullBadge = full ? badge(false, "已满·推入会失败", "crit")
+                    : pct >= 0.9 ? badge(true, "接近满", "warn") : "";
+      var detailHtml = expanded[q.queue]
+        ? '<tr class="detail-row"><td colspan="7" id="detail-' + escapeHtml(q.queue) + '">' +
+          '<div class="muted" style="padding:10px 18px">加载最近任务…</div></td></tr>' : "";
+      return "<tr>" +
+        '<td><div class="qname">' + escapeHtml(q.queue) + "</div>" +
+            '<div class="cap-num">更新 ' + escapeHtml(q.updated_at || "") + "</div></td>" +
+        '<td><span class="hero-num">' + fmt(q.depth) + '</span></td>' +
+        '<td class="bar-cell"><div class="bar-track" data-tip="' + escapeHtml(tip) + '">' +
+            '<div class="' + barCls + '" style="width:' + Math.max(pct * 100, q.depth ? 1.2 : 0) + '%"></div>' +
+          '</div><div class="bar-meta"><span>' + fmt(q.capacity) + " 容量</span><span>" + pctText + "</span></div>" +
+          (fullBadge ? '<div style="margin-top:5px">' + fullBadge + "</div>" : "") +
+        "</td>" +
+        '<td><span class="hero-num" style="font-size:16px">' + fmt(q.pending_in_db) + "</span></td>" +
+        "<td>" + consist + "</td>" +
+        '<td class="counts">入 <b>' + fmt(q.enqueued) + "</b><br>出 <b>" + fmt(q.dequeued) +
+            "</b> / 拒 <b>" + fmt(q.rejected) + "</b></td>" +
+        '<td><div class="row-actions">' +
+            '<button class="sm primary" data-act="enqueue" data-q="' + escapeHtml(q.queue) + '" type="button">整批入队</button>' +
+            '<button class="sm" data-act="drain" data-q="' + escapeHtml(q.queue) + '" type="button">弹出一批</button>' +
+            '<button class="sm" data-act="detail" data-q="' + escapeHtml(q.queue) + '" type="button">' +
+              (expanded[q.queue] ? "收起" : "最近任务") + "</button>" +
+            '<button class="sm danger" data-act="clear" data-q="' + escapeHtml(q.queue) + '" type="button">清空</button>' +
+          "</div></td>" +
+      "</tr>" + detailHtml;
+    }).join("");
+
+    // 展开的详情异步拉取
+    qs.forEach(function (q) {
+      if (expanded[q.queue]) {
+        api("GET", "/api/queues/" + encodeURIComponent(q.queue)).then(function (r) {
+          var cell = $("detail-" + q.queue);
+          if (cell && r.json && r.json.queue) cell.innerHTML = renderTasks(q.queue, r.json.queue.recent_tasks);
+        }).catch(function () {});
+      }
+    });
+  }
+
+  function refresh() {
+    return api("GET", "/api/queues").then(function (r) {
+      var banner = $("banner");
+      if (r.status === 200 && r.json && r.json.ok) {
+        banner.style.display = "none";
+        render(r.json);
+      } else {
+        banner.style.display = "block";
+        banner.textContent = "接口异常：GET /api/queues 返回 " + r.status + "（确认服务已启动：make serve）";
+      }
+    }).catch(function (e) {
+      $("banner").style.display = "block";
+      $("banner").textContent = "无法连接 /api/queues：" + e + "（确认服务已启动：make serve）";
+    });
+  }
+
+  // ---------------- 行内操作（事件委托） ----------------
+  body.addEventListener("click", function (e) {
+    var btn = e.target.closest("button[data-act]");
+    if (!btn) return;
+    var name = btn.getAttribute("data-q"), act = btn.getAttribute("data-act");
+    if (act === "detail") { expanded[name] = !expanded[name]; refresh(); return; }
+    if (act === "clear") {
+      if (!confirm("确认清空队列 " + name + " 及其 pending 任务？")) return;
+      api("POST", "/api/queues/" + encodeURIComponent(name) + "/clear", {}).then(function (r) {
+        toast("已清空 " + name + "（depth=" + (r.json.depth || 0) + "）", "ok"); refresh();
+      });
+      return;
+    }
+    if (act === "drain") {
+      var m = prompt("弹出多少个？（整批一次 FFI，默认全部）", "8192");
+      if (m === null) return;
+      var payload = m === "" ? {} : { max: parseInt(m, 10) };
+      api("POST", "/api/queues/" + encodeURIComponent(name) + "/drain", payload).then(function (r) {
+        if (r.status === 200 && r.json.ok) {
+          toast(name + " 弹出 " + r.json.popped + " 个，剩余 " + r.json.depth +
+                (r.json.order_match ? "（FIFO 顺序一致）" : "（顺序核对异常！）"),
+                r.json.order_match ? "ok" : "err");
+        } else toast("弹出失败：" + (r.json.detail || r.json.error || r.status), "err");
+        refresh();
+      });
+      return;
+    }
+    if (act === "enqueue") {
+      var cnt = prompt("整批入队多少个连续整数？（一次 ctypes 批量封送）", "10000");
+      if (cnt === null) return;
+      var n = parseInt(cnt, 10);
+      if (!n || n <= 0) { toast("数量必须是正整数", "err"); return; }
+      api("POST", "/api/queues/" + encodeURIComponent(name) + "/enqueue", { count: n, start: 0 })
+        .then(function (r) {
+          if (r.status === 200 && r.json.ok) {
+            toast(name + " 整批入队 " + r.json.accepted + " 个，当前积压 " + r.json.depth, "ok");
+          } else {
+            toast(name + " 推满返回失败（HTTP " + r.status + "）：拒绝 " +
+                  (r.json.rejected || n) + " 个，深度保持 " + (r.json.depth || "?"), "err");
+          }
+          refresh();
+        });
+    }
+  });
+
+  // ---------------- 新建队列 / worker / 刷新 ----------------
+  $("createBtn").addEventListener("click", function () {
+    var name = $("newName").value.trim(), cap = parseInt($("newCap").value, 10);
+    if (!name) { toast("请填写队列名", "err"); return; }
+    if (!cap || cap < 1 || cap > 10000000) { toast("容量需在 1..10000000", "err"); return; }
+    api("POST", "/api/queues", { name: name, capacity: cap }).then(function (r) {
+      if (r.status === 200 && r.json.ok) { toast("已创建队列 " + name + "（容量 " + cap.toLocaleString() + "）", "ok"); $("newName").value = ""; }
+      else toast("创建失败：" + (r.json.detail || r.json.error || r.status), "err");
+      refresh();
+    });
+  });
+  $("workerStartBtn").addEventListener("click", function () {
+    api("POST", "/api/worker/start", {
+      interval: parseFloat($("workerInterval").value) || 0.2,
+      batch: parseInt($("workerBatch").value, 10) || 8192
+    }).then(function (r) { toast("后台消费已启动", r.status === 200 ? "ok" : "err"); refresh(); });
+  });
+  $("workerStopBtn").addEventListener("click", function () {
+    api("POST", "/api/worker/stop", {}).then(function () { toast("后台消费已停止", "ok"); refresh(); });
+  });
+  $("refreshBtn").addEventListener("click", refresh);
+  $("autoRefresh").addEventListener("change", function () {
+    if (timer) { clearInterval(timer); timer = null; }
+    if ($("autoRefresh").checked) timer = setInterval(refresh, 2000);
+  });
+
+  refresh();
+  timer = setInterval(refresh, 2000);
+})();
+</script>
+</body>
+</html>
