@@ -1,6 +1,7 @@
 #include "perf5.h"
 #include <string.h>
 #include <stdlib.h>
+#include <stdint.h>
 
 void p5_copy(void *dst, const void *src, size_t n) {
     unsigned char *d = (unsigned char *)dst;
@@ -54,24 +55,88 @@ int p5_ring_pop(p5_ring *r, int *out) {
 }
 size_t p5_ring_len(const p5_ring *r) { return r->tail - r->head; }
 
-/* 每次只扩一格，且每次扩容都把整份重拷 */
-void p5_vec_init(p5_vec *v, size_t cap) {
-    v->data = (int *)malloc(cap * sizeof(int));
-    v->len = 0; v->cap = v->data ? cap : 0;
+/* ================= 动态数组（几何扩容） =================
+ * 旧实现每次 push 都把容量 +1 并 malloc/拷贝/free 整份数据：
+ * 推 N 个元素触发 N 次扩容，总拷贝量 O(N^2)，10 万次约数秒。
+ * 新实现容量按 2 倍增长：推 N 个元素只扩容 O(log N) 次（逐条推 1000 万 <= 25 次），
+ * 稳态容量是不小于 N 的最小 2 的幂，cap < 2*len，堆占用不超过输入的两倍。
+ * 扩容用 realloc 保留旧内容，搬迁期间不丢任何元素。 */
+
+#define P5_VEC_ELEM_SIZE sizeof(int)
+
+/* 把容量扩到至少 need；目标容量取不小于 need 的最小 2 的幂（初值 1）。
+ * 全程只做一次重分配、一次整体搬迁，grows 只记一次。 */
+static int p5_vec_grow(p5_vec *v, size_t need) {
+    if (need <= v->cap) return 1;
+    size_t nc = v->cap ? v->cap : 1;
+    while (nc < need) {
+        if (nc > (SIZE_MAX >> 1) || nc > SIZE_MAX / P5_VEC_ELEM_SIZE) return 0;
+        nc <<= 1;
+    }
+    int *n = (int *)realloc(v->data, nc * P5_VEC_ELEM_SIZE);
+    if (!n) return 0; /* realloc 失败时原块仍然有效，v 状态不变 */
+    v->data = n;
+    v->cap = nc;
+    v->grows++;
+    return 1;
 }
+
+void p5_vec_init(p5_vec *v, size_t cap) {
+    v->data = 0;
+    v->len = 0;
+    v->cap = 0;
+    v->grows = 0;
+    if (cap) {
+        v->data = (int *)malloc(cap * P5_VEC_ELEM_SIZE);
+        if (v->data) v->cap = cap;
+    }
+}
+
 int p5_vec_push(p5_vec *v, int x) {
+    if (v->len == SIZE_MAX || !p5_vec_grow(v, v->len + 1)) return 0;
+    v->data[v->len++] = x;
+    return 1;
+}
+
+size_t p5_vec_push_batch(p5_vec *v, const int *xs, size_t n) {
+    if (n == 0) return 0;
+    if (xs == 0) return 0;
+    if (v->len > SIZE_MAX - n) return 0;
+    if (!p5_vec_grow(v, v->len + n)) return 0;
+    memcpy(v->data + v->len, xs, n * P5_VEC_ELEM_SIZE);
+    v->len += n;
+    return n;
+}
+
+size_t p5_vec_copy_out(const p5_vec *v, int *out, size_t max) {
+    if (!out || max == 0 || v->len == 0) return 0;
+    size_t m = v->len < max ? v->len : max;
+    memcpy(out, v->data, m * P5_VEC_ELEM_SIZE);
+    return m;
+}
+
+size_t p5_vec_len(const p5_vec *v) { return v->len; }
+size_t p5_vec_cap(const p5_vec *v) { return v->cap; }
+size_t p5_vec_grows(const p5_vec *v) { return v->grows; }
+size_t p5_vec_heap_bytes(const p5_vec *v) { return v->cap * P5_VEC_ELEM_SIZE; }
+
+/* 旧慢路径：容量每次只 +1，每次扩容都逐格重拷整份（基线对照用） */
+int p5_vec_push_slow(p5_vec *v, int x) {
     if (v->len >= v->cap) {
-        int *n = (int *)malloc((v->cap + 1) * sizeof(int));
+        size_t nc = v->cap + 1;
+        int *n = (int *)malloc(nc * P5_VEC_ELEM_SIZE);
         if (!n) return 0;
         for (size_t i = 0; i < v->len; i++) n[i] = v->data[i];
         free(v->data);
         v->data = n;
-        v->cap += 1;
+        v->cap = nc;
+        v->grows++;
     }
     v->data[v->len++] = x;
     return 1;
 }
-void p5_vec_free(p5_vec *v) { free(v->data); v->data = 0; v->len = v->cap = 0; }
+
+void p5_vec_free(p5_vec *v) { free(v->data); v->data = 0; v->len = v->cap = v->grows = 0; }
 
 void p5_pool_init(p5_pool *p, void *mem, size_t cap, size_t obj) {
     p->mem = (unsigned char *)mem; p->cap = cap; p->obj = obj; p->used = 0;
@@ -355,12 +420,7 @@ int p5_vec_get(const p5_vec *v, size_t i, int *out) {
 
 size_t p5_vec_reserve(p5_vec *v, size_t cap) {
     if (cap <= v->cap) return v->cap;
-    int *n = (int *)malloc(cap * sizeof(int));
-    if (!n) return v->cap;
-    for (size_t i = 0; i < v->len; i++) n[i] = v->data[i];
-    free(v->data);
-    v->data = n;
-    v->cap = cap;
+    if (!p5_vec_grow(v, cap)) return v->cap;
     return v->cap;
 }
 

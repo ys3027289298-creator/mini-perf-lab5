@@ -15,10 +15,25 @@ int    p5_ring_push(p5_ring *r, int v);
 int    p5_ring_pop(p5_ring *r, int *out);
 size_t p5_ring_len(const p5_ring *r);
 
-/* 动态数组：每次扩容只加一格 */
-typedef struct { int *data; size_t len; size_t cap; } p5_vec;
+/* 动态数组：几何扩容（容量翻倍），grows 记录实际扩容（重分配+整体搬迁）次数 */
+typedef struct {
+    int *data;
+    size_t len;
+    size_t cap;
+    size_t grows;   /* 扩容次数：每发生一次更大的重分配并搬迁旧元素 +1 */
+} p5_vec;
 void   p5_vec_init(p5_vec *v, size_t cap);
 int    p5_vec_push(p5_vec *v, int x);
+/* 整批推入：一次调用封送整段连续 int，内部按几何策略一次备足容量后 memcpy */
+size_t p5_vec_push_batch(p5_vec *v, const int *xs, size_t n);
+/* 整批读出：把前 max 个元素拷到 out，返回实际拷贝个数（第二次批量封送） */
+size_t p5_vec_copy_out(const p5_vec *v, int *out, size_t max);
+size_t p5_vec_len(const p5_vec *v);
+size_t p5_vec_cap(const p5_vec *v);
+size_t p5_vec_grows(const p5_vec *v);
+size_t p5_vec_heap_bytes(const p5_vec *v); /* 当前容量占用字节数 = cap*sizeof(int) */
+/* 旧的慢路径：每次扩容只加一格并整份重拷，仅用于基准对照，服务读写路径不要用 */
+int    p5_vec_push_slow(p5_vec *v, int x);
 void   p5_vec_free(p5_vec *v);
 
 /* 块池 */

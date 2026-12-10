@@ -1,0 +1,258 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>p5_vec 动态数组 · 推送基准台</title>
+<style>
+  :root {
+    --bg: #f4f6fa; --card: #ffffff; --ink: #1c2433; --muted: #667085;
+    --line: #e3e8ef; --brand: #2456d6; --brand-d: #1b41a6;
+    --ok: #127a43; --ok-bg: #e6f6ec; --bad: #b42318; --bad-bg: #fdeceb;
+    --warn: #9a6700; --warn-bg: #fdf3df; --mono: "SFMono-Regular", Consolas, "Liberation Mono", monospace;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--ink);
+        font: 14px/1.6 -apple-system, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif; }
+  header { background: linear-gradient(120deg, #16307e, #2456d6); color: #fff; padding: 22px 28px; }
+  header h1 { margin: 0 0 4px; font-size: 20px; }
+  header p { margin: 0; opacity: .85; font-size: 13px; }
+  main { max-width: 1180px; margin: 22px auto; padding: 0 20px 48px; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 12px;
+          padding: 18px 20px; margin-bottom: 18px; box-shadow: 0 1px 2px rgba(16,24,40,.04); }
+  .card h2 { margin: 0 0 14px; font-size: 16px; display: flex; align-items: center; gap: 8px; }
+  .card h2 .sub { font-weight: 400; font-size: 12px; color: var(--muted); }
+  .tier-row { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+  button.tier { appearance: none; border: 1px solid var(--brand); background: #fff; color: var(--brand);
+        font-size: 15px; font-weight: 600; padding: 10px 18px; border-radius: 9px; cursor: pointer;
+        transition: all .12s ease; min-width: 108px; }
+  button.tier:hover { background: #eef3ff; }
+  button.tier:active { transform: translateY(1px); }
+  button.tier:disabled { opacity: .55; cursor: wait; }
+  .custom { display: flex; gap: 8px; align-items: center; margin-left: 6px; }
+  .custom input { width: 130px; padding: 9px 10px; border: 1px solid var(--line); border-radius: 9px;
+        font: 14px var(--mono); }
+  .custom button { padding: 10px 16px; border: 0; border-radius: 9px; background: var(--brand);
+        color: #fff; font-weight: 600; cursor: pointer; }
+  .custom button:disabled { opacity: .55; cursor: wait; }
+  .hint { color: var(--muted); font-size: 12px; margin-top: 10px; }
+  .status-line { margin-top: 12px; font-size: 13px; min-height: 20px; }
+  .status-line.err { color: var(--bad); }
+  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; }
+  .metric { background: #f8fafc; border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; }
+  .metric .k { color: var(--muted); font-size: 12px; }
+  .metric .v { font: 600 20px/1.3 var(--mono); margin-top: 2px; }
+  .metric .v small { font-size: 12px; color: var(--muted); font-weight: 400; }
+  .badges { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; }
+  .badge { font-size: 12px; font-weight: 600; padding: 4px 10px; border-radius: 999px; border: 1px solid transparent; }
+  .badge.ok { color: var(--ok); background: var(--ok-bg); border-color: #bfe6cd; }
+  .badge.no { color: var(--bad); background: var(--bad-bg); border-color: #f3c6c0; }
+  .table-wrap { overflow-x: auto; }
+  table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  th, td { padding: 9px 10px; text-align: right; border-bottom: 1px solid var(--line); white-space: nowrap; }
+  th:first-child, td:first-child, th:nth-child(2), td:nth-child(2),
+  th:nth-child(3), td:nth-child(3) { text-align: left; }
+  th { color: var(--muted); font-weight: 600; background: #f8fafc; position: sticky; top: 0; }
+  tbody tr:hover { background: #f8faff; }
+  tbody tr.fresh { background: #eef5ff; }
+  .pill { display: inline-block; padding: 1px 8px; border-radius: 999px; font-size: 12px; font-weight: 600; }
+  .pill.ok { color: var(--ok); background: var(--ok-bg); }
+  .pill.no { color: var(--bad); background: var(--bad-bg); }
+  .mode { font-family: var(--mono); font-size: 12px; color: var(--brand-d); }
+  .toolbar { display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; }
+  .toolbar label { font-size: 13px; color: var(--muted); display: flex; gap: 6px; align-items: center; cursor: pointer; }
+  .stats { display: flex; gap: 18px; flex-wrap: wrap; margin-bottom: 12px; font-size: 13px; color: var(--muted); }
+  .stats b { color: var(--ink); font-family: var(--mono); }
+  ul.crit { margin: 0; padding-left: 20px; columns: 2; column-gap: 36px; }
+  ul.crit li { margin-bottom: 6px; break-inside: avoid; }
+  code { font-family: var(--mono); background: #f0f2f7; padding: 1px 5px; border-radius: 5px; font-size: 12px; }
+  .empty { color: var(--muted); text-align: center; padding: 26px 0; }
+  footer { text-align: center; color: var(--muted); font-size: 12px; padding: 10px 0 30px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>动态数组 p5_vec · 推送基准台</h1>
+  <p>C 几何扩容 + ctypes 整批封送 · 扩容次数落 SQLite 基准表 vec_bench · 本页按 <code style="background:rgba(255,255,255,.18);color:#fff">GET /api/bench</code> 展示每次推送量</p>
+</header>
+<main>
+  <section class="card">
+    <h2>推一批元素 <span class="sub">整批只过两次封送（push_batch 进 / copy_out 出）</span></h2>
+    <div class="tier-row">
+      <button class="tier" data-n="10000">1 万</button>
+      <button class="tier" data-n="100000">10 万</button>
+      <button class="tier" data-n="1000000">100 万</button>
+      <button class="tier" data-n="10000000">1000 万</button>
+      <span class="custom">
+        <input id="customN" type="number" min="1" max="20000000" placeholder="自定义 n" value="">
+        <button id="customBtn">推送</button>
+      </span>
+    </div>
+    <div class="status-line" id="status">选择档位开始压测；结果会写入基准表并刷新下方记录。</div>
+  </section>
+
+  <section class="card" id="resultCard" hidden>
+    <h2>最近一次推送结果 <span class="sub" id="resultId"></span></h2>
+    <div class="grid" id="resultMetrics"></div>
+    <div class="badges" id="resultBadges"></div>
+  </section>
+
+  <section class="card">
+    <div class="toolbar">
+      <h2 style="margin:0">基准表 vec_bench <span class="sub">每次推了多少 / 扩容多少次 / 耗时</span></h2>
+      <label><input type="checkbox" id="autoRefresh" checked> 每 5 秒自动刷新</label>
+    </div>
+    <div class="stats" id="statsBar"></div>
+    <div class="table-wrap">
+      <table>
+        <thead>
+        <tr>
+          <th>ID</th><th>时间</th><th>模式</th><th>每次推多少</th><th>扩容次数</th>
+          <th>封送</th><th>push ms</th><th>校验 ms</th><th>总 ms</th>
+          <th>堆/输入</th><th>顺序</th>
+        </tr>
+        </thead>
+        <tbody id="benchBody"><tr><td colspan="11" class="empty">暂无记录，先推送一批</td></tr></tbody>
+      </table>
+    </div>
+  </section>
+
+  <section class="card">
+    <h2>验收判据（与 bench/vec_acceptance.py 一致）</h2>
+    <ul class="crit">
+      <li>C1 十万个元素整批只过 <b>两次封送</b></li>
+      <li>C2 推 10 万个 ≤ <b>10 ms</b></li>
+      <li>C3 推 1000 万个 ≤ <b>2 s</b></li>
+      <li>C4 扩容次数 ≤ <b>30</b>（逐条推 1000 万实测 25 次）</li>
+      <li>C5 扩容期间不丢元素（realloc 保留旧内容）</li>
+      <li>C6 推完每个元素按顺序都在（全量 array 比对）</li>
+      <li>C7 堆占用 ≤ 输入的 <b>2 倍</b>（容量为最小 2 的幂）</li>
+      <li>C8 1 万→1000 万逐档满足 C1/C2/C3 同比例时限</li>
+    </ul>
+  </section>
+</main>
+<footer>mini-perf-lab5 · server/vec_server.py · 标准库 http.server + sqlite3 + ctypes</footer>
+
+<script>
+const $ = (id) => document.getElementById(id);
+let lastRowId = null;
+let busy = false;
+
+function fmtInt(x) { return Number(x || 0).toLocaleString("zh-CN"); }
+function fmtMs(x) { return Number(x || 0).toFixed(3); }
+function esc(s) { return String(s == null ? "" : s).replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;","\"":"&quot;"}[c])); }
+
+function setStatus(msg, isErr) {
+  const el = $("status");
+  el.textContent = msg;
+  el.className = "status-line" + (isErr ? " err" : "");
+}
+
+function setBusy(on) {
+  busy = on;
+  document.querySelectorAll("button.tier, #customBtn").forEach(b => { b.disabled = on; });
+}
+
+function metric(k, v) { return `<div class="metric"><div class="k">${k}</div><div class="v">${v}</div></div>`; }
+
+const CRITERIA_LABELS = [
+  ["marshal_crossings_eq_2", "两次封送"],
+  ["order_ok", "顺序完整"],
+  ["grows_le_30", "扩容≤30"],
+  ["heap_ratio_le_2", "堆比≤2x"],
+  ["push_100k_le_10ms", "10万≤10ms"],
+  ["push_10m_le_2s", "1000万≤2s"],
+];
+
+function renderResult(j) {
+  $("resultCard").hidden = false;
+  $("resultId").textContent = "基准表行 #" + j.id + " · " + (j.created_at || "");
+  $("resultMetrics").innerHTML = [
+    metric("本次推送元素", fmtInt(j.batch_size) + ` <small>个</small>`),
+    metric("push 耗时", fmtMs(j.push_ms) + ` <small>ms</small>`),
+    metric("读出+校验", fmtMs(j.verify_ms) + ` <small>ms</small>`),
+    metric("扩容次数 grows", fmtInt(j.grows)),
+    metric("容量 cap", fmtInt(j.cap) + ` <small>len=${fmtInt(j.len)}</small>`),
+    metric("封送次数", fmtInt(j.marshal_crossings)),
+    metric("堆占用 / 输入", Number(j.heap_ratio).toFixed(3) + ` <small>x</small>`),
+    metric("堆字节", fmtInt(j.heap_bytes) + ` <small>B</small>`),
+  ].join("");
+  $("resultBadges").innerHTML = CRITERIA_LABELS.map(([key, label]) => {
+    const ok = j.criteria && j.criteria[key];
+    return `<span class="badge ${ok ? "ok" : "no"}">${ok ? "✓" : "✗"} ${label}</span>`;
+  }).join("") + `<span class="badge ${j.all_criteria_met ? "ok" : "no"}">${j.all_criteria_met ? "全部判据满足" : "存在未满足判据"}</span>`;
+  lastRowId = j.id;
+}
+
+async function pushN(n) {
+  if (busy) return;
+  if (!Number.isFinite(n) || n < 1) { setStatus("请输入合法的正整数 n", true); return; }
+  setBusy(true);
+  setStatus(`正在推送 ${fmtInt(n)} 个元素（整批封送 + 全量校验 + 落库）…`);
+  const t0 = performance.now();
+  try {
+    const r = await fetch("/api/push", {
+      method: "POST", headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({n})
+    });
+    const j = await r.json();
+    if (!r.ok) throw new Error(j.error || ("HTTP " + r.status));
+    renderResult(j);
+    setStatus(`完成：${fmtInt(n)} 个元素，push ${fmtMs(j.push_ms)} ms，扩容 ${j.grows} 次，顺序校验 ${j.order_ok ? "通过" : "失败"}；已写入基准表 #${j.id}（前端耗时 ${(performance.now()-t0).toFixed(0)} ms）。`);
+    await loadBench();
+  } catch (e) {
+    setStatus("推送失败：" + e.message, true);
+  } finally {
+    setBusy(false);
+  }
+}
+
+function renderTable(rows, stats) {
+  const body = $("benchBody");
+  if (!rows || !rows.length) {
+    body.innerHTML = `<tr><td colspan="11" class="empty">暂无记录，先推送一批</td></tr>`;
+  } else {
+    body.innerHTML = rows.map(r => `
+      <tr class="${r.id === lastRowId ? "fresh" : ""}">
+        <td>${r.id}</td>
+        <td>${esc(r.created_at)}</td>
+        <td><span class="mode">${esc(r.mode)}</span></td>
+        <td><b>${fmtInt(r.batch_size)}</b></td>
+        <td>${r.grows <= 30 ? r.grows : `<span style="color:var(--bad)">${r.grows}</span>`}</td>
+        <td>${r.marshal_crossings}</td>
+        <td>${fmtMs(r.push_ms)}</td>
+        <td>${fmtMs(r.verify_ms)}</td>
+        <td>${fmtMs(r.elapsed_ms)}</td>
+        <td>${Number(r.heap_ratio).toFixed(3)}</td>
+        <td>${r.order_ok ? '<span class="pill ok">OK</span>' : '<span class="pill no">BAD</span>'}</td>
+      </tr>`).join("");
+  }
+  if (stats) {
+    $("statsBar").innerHTML = `
+      <span>基准记录 <b>${fmtInt(stats.runs)}</b> 条</span>
+      <span>累计推送 <b>${fmtInt(stats.total_elements)}</b> 个元素</span>
+      <span>单批最大 <b>${fmtInt(stats.max_batch)}</b></span>
+      <span>最大扩容 <b>${fmtInt(stats.max_grows)}</b> 次</span>
+      <span>顺序通过 <b>${fmtInt(stats.ok_runs)}/${fmtInt(stats.runs)}</b></span>
+      <span>平均 push <b>${Number(stats.avg_push_ms).toFixed(3)}</b> ms</span>`;
+  }
+}
+
+async function loadBench() {
+  try {
+    const r = await fetch("/api/bench?limit=100");
+    const j = await r.json();
+    renderTable(j.rows, j.stats);
+  } catch (e) { /* 自动刷新失败时保留旧表 */ }
+}
+
+document.querySelectorAll("button.tier").forEach(b => {
+  b.addEventListener("click", () => pushN(Number(b.dataset.n)));
+});
+$("customBtn").addEventListener("click", () => pushN(parseInt($("customN").value, 10)));
+$("customN").addEventListener("keydown", e => { if (e.key === "Enter") pushN(parseInt(e.target.value, 10)); });
+setInterval(() => { if ($("autoRefresh").checked && !busy) loadBench(); }, 5000);
+loadBench();
+</script>
+</body>
+</html>
