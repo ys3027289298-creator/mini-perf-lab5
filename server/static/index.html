@@ -1,0 +1,485 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>任务栈监控台 · p5-stack</title>
+<style>
+  :root {
+    color-scheme: light;
+    --page: #f9f9f7; --surface: #fcfcfb; --ink: #0b0b0b; --ink2: #52514e;
+    --muted: #898781; --line: #e1e0d9; --line2: #c3c2b7;
+    --blue: #2a78d6; --blue-deep: #1c5cab; --blue-tint: #e8f1fc;
+    --aqua: #1baf7a; --aqua-tint: #e6f6f0;
+    --good: #0ca30c; --good-text: #006300; --good-tint: #e7f6e7;
+    --crit: #d03b3b; --crit-text: #b3261e; --crit-tint: #fbeaea;
+    --warn: #eda100; --warn-text: #8a5a00; --warn-tint: #fdf3dd;
+    --violet: #6250d6; --violet-tint: #efedfb;
+    --shadow: 0 1px 2px rgba(11,11,11,.05), 0 6px 20px rgba(11,11,11,.06);
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      color-scheme: dark;
+      --page: #0d0d0d; --surface: #1a1a19; --ink: #f0efec; --ink2: #c3c2b7;
+      --muted: #898781; --line: #2c2c2a; --line2: #383835;
+      --blue: #3987e5; --blue-deep: #6da7ec; --blue-tint: #16263d;
+      --aqua: #199e70; --aqua-tint: #12291f;
+      --good: #0ca30c; --good-text: #54c754; --good-tint: #12291a;
+      --crit: #e66767; --crit-text: #ff9a9a; --crit-tint: #3a1d1d;
+      --warn: #c98500; --warn-text: #f0c36d; --warn-tint: #33270d;
+      --violet: #9085e9; --violet-tint: #241f45;
+      --shadow: 0 1px 2px rgba(0,0,0,.45), 0 6px 20px rgba(0,0,0,.35);
+    }
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: var(--page); color: var(--ink);
+    font-family: system-ui, -apple-system, "Segoe UI", "PingFang SC",
+                 "Microsoft YaHei", sans-serif;
+    font-size: 14px; line-height: 1.55;
+  }
+  .wrap { max-width: 1320px; margin: 0 auto; padding: 22px 20px 60px; }
+  header.top { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin-bottom: 18px; }
+  header.top h1 { font-size: 22px; margin: 0; letter-spacing: .5px; }
+  .sub { color: var(--ink2); font-size: 13px; width: 100%; margin-top: -4px; }
+  .tag {
+    display: inline-flex; align-items: center; gap: 6px;
+    border: 1px solid var(--line); background: var(--surface); color: var(--ink2);
+    border-radius: 999px; padding: 3px 11px; font-size: 12px; white-space: nowrap;
+  }
+  .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--good); display: inline-block; }
+  .dot.off { background: var(--muted); }
+  .dot.run { background: var(--blue); box-shadow: 0 0 0 3px var(--blue-tint); }
+  .toolbar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-left: auto; }
+  button, input, select {
+    font: inherit; color: var(--ink);
+    border: 1px solid var(--line2); background: var(--surface);
+    border-radius: 8px; padding: 7px 12px;
+  }
+  button { cursor: pointer; transition: background .12s, border-color .12s, transform .05s; }
+  button:hover { border-color: var(--blue); background: var(--blue-tint); }
+  button:active { transform: translateY(1px); }
+  button.primary { background: var(--blue); border-color: var(--blue); color: #fff; }
+  button.primary:hover { background: var(--blue-deep); }
+  button.danger:hover { border-color: var(--crit); background: var(--crit-tint); color: var(--crit-text); }
+  button.sm { padding: 4px 9px; font-size: 12.5px; border-radius: 7px; }
+  input[type="number"] { width: 92px; padding: 6px 8px; font-variant-numeric: tabular-nums; }
+  input[type="text"] { width: 150px; }
+  label.chk { display: inline-flex; align-items: center; gap: 6px; color: var(--ink2); user-select: none; }
+  section { margin-bottom: 26px; }
+  h2 { font-size: 16px; margin: 0 0 12px; display: flex; align-items: center; gap: 10px; }
+  h2 .hint { font-size: 12px; color: var(--muted); font-weight: 400; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(380px, 1fr)); gap: 16px; }
+  .card {
+    background: var(--surface); border: 1px solid var(--line); border-radius: 14px;
+    padding: 16px 16px 14px; box-shadow: var(--shadow); display: flex; flex-direction: column; gap: 10px;
+  }
+  .card .chead { display: flex; align-items: center; gap: 8px; }
+  .sname { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 15px; font-weight: 700; }
+  .badge { font-size: 11.5px; border-radius: 999px; padding: 2px 9px; border: 1px solid transparent; white-space: nowrap; }
+  .badge.ok { background: var(--good-tint); color: var(--good-text); border-color: transparent; }
+  .badge.bad { background: var(--crit-tint); color: var(--crit-text); }
+  .badge.op-push { background: var(--blue-tint); color: var(--blue-deep); }
+  .badge.op-pop, .badge.op-drain_chunk { background: var(--aqua-tint); color: var(--aqua); }
+  .badge.op-reject { background: var(--crit-tint); color: var(--crit-text); }
+  .badge.op-clear { background: var(--violet-tint); color: var(--violet); }
+  .hero { display: flex; align-items: baseline; gap: 8px; }
+  .hero .depth { font-size: 40px; font-weight: 750; line-height: 1; font-variant-numeric: tabular-nums; letter-spacing: -1px; }
+  .hero .cap { color: var(--muted); font-size: 14px; font-variant-numeric: tabular-nums; }
+  .meter { position: relative; height: 12px; border-radius: 999px; background: var(--line); overflow: visible; }
+  .meter .fill {
+    position: absolute; left: 0; top: 0; bottom: 0; border-radius: 999px 4px 4px 999px;
+    background: var(--blue); min-width: 2px; transition: width .35s ease;
+  }
+  .meter .fill.hot { background: var(--crit); }
+  .meter .tick { position: absolute; top: -3px; bottom: -3px; width: 2px; background: var(--line2); }
+  .meter-row { display: flex; justify-content: space-between; font-size: 12px; color: var(--ink2); font-variant-numeric: tabular-nums; }
+  .mini-stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; }
+  .mini-stats .ms { background: var(--page); border: 1px solid var(--line); border-radius: 9px; padding: 6px 8px; }
+  .mini-stats .k { font-size: 11px; color: var(--muted); }
+  .mini-stats .v { font-size: 14px; font-weight: 650; font-variant-numeric: tabular-nums; }
+  .controls { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+  .controls .sep { width: 1px; height: 22px; background: var(--line); margin: 0 2px; }
+  .msg { font-size: 12.5px; color: var(--ink2); min-height: 18px; word-break: break-all; }
+  .msg.err { color: var(--crit-text); }
+  .msg.ok { color: var(--good-text); }
+  .msg code, .key { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 11.5px; }
+  .panel { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; box-shadow: var(--shadow); overflow: hidden; }
+  table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  th, td { text-align: left; padding: 9px 12px; border-bottom: 1px solid var(--line); vertical-align: middle; }
+  th { color: var(--muted); font-weight: 600; font-size: 12px; background: var(--page); position: sticky; top: 0; }
+  td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
+  tr:last-child td { border-bottom: none; }
+  tbody tr:hover { background: var(--blue-tint); }
+  .table-scroll { max-height: 420px; overflow: auto; }
+  a.keylink { color: var(--blue-deep); cursor: pointer; text-decoration: underline; text-underline-offset: 2px; }
+  .two-col { display: grid; grid-template-columns: minmax(280px, 380px) 1fr; gap: 16px; align-items: start; }
+  .obj-list { max-height: 460px; overflow: auto; }
+  .obj-list .ok-row { padding: 7px 12px; border-bottom: 1px solid var(--line); cursor: pointer; font-size: 12px; word-break: break-all; font-family: ui-monospace, Menlo, Consolas, monospace; }
+  .obj-list .ok-row:hover { background: var(--blue-tint); }
+  .obj-list .ok-row.sel { background: var(--blue-tint); outline: 2px solid var(--blue); outline-offset: -2px; }
+  pre.viewer { margin: 0; padding: 14px; max-height: 460px; overflow: auto; font-size: 12px;
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; white-space: pre-wrap; word-break: break-all; }
+  .viewer-head { padding: 10px 14px; border-bottom: 1px solid var(--line); display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+  .empty { padding: 26px; text-align: center; color: var(--muted); }
+  .newstack { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+  .gate-foot { color: var(--muted); font-size: 12.5px; margin-top: 4px; }
+  .toast { position: fixed; right: 18px; bottom: 18px; max-width: 420px; background: var(--ink); color: var(--page);
+    border-radius: 10px; padding: 10px 14px; font-size: 13px; box-shadow: var(--shadow); opacity: 0;
+    transform: translateY(8px); transition: opacity .2s, transform .2s; pointer-events: none; z-index: 50; }
+  .toast.show { opacity: .96; transform: translateY(0); }
+  @media (max-width: 860px) { .two-col { grid-template-columns: 1fr; } .toolbar { margin-left: 0; } }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header class="top">
+    <h1>📚 任务栈监控台</h1>
+    <span class="tag"><span class="dot" id="healthDot"></span><span id="healthText">连接中…</span></span>
+    <span class="tag" id="backendTag">拷贝后端 –</span>
+    <span class="tag" id="windowTag">服务窗口 –</span>
+    <div class="toolbar">
+      <label class="chk"><input type="checkbox" id="autoRefresh" checked> 2s 自动刷新</label>
+      <button class="sm" id="refreshBtn">立即刷新</button>
+      <button class="sm" id="workerStart">启动后台分块消费</button>
+      <button class="sm danger" id="workerStop">停止 worker</button>
+    </div>
+    <div class="sub">p5-stack · C 内核 + ctypes 整批封送（一批压 / 一批弹各一次边界）· LIFO ·
+      栈深写 SQLite 任务表，压弹记录归档对象存储，本页按接口（命名栈）展示每个栈压了多深。</div>
+  </header>
+
+  <section>
+    <h2>接口栈深度 <span class="hint">每个命名栈对应服务端一条任务路径；深度 = C 栈实时长度 = 任务表 pending 行数</span></h2>
+    <div class="newstack" style="margin-bottom:12px">
+      <input type="text" id="newName" placeholder="新栈名，如 billing" maxlength="64">
+      <input type="number" id="newCap" value="100000" min="1" max="10000000" title="容量">
+      <button class="primary sm" id="createStack">新建栈接口</button>
+      <span class="gate-foot">验收门限：压 100 万 ≤ 300 µs · 压 1000 万 ≤ 3 ms · 整批往返两次封送 ·
+        提速 ≥ 10× · 满栈返回 0 · LIFO · 额外窗口 ≤ 容量 20%（8 万档为 10.24%）</span>
+    </div>
+    <div class="grid" id="stackGrid"><div class="empty">加载中…</div></div>
+  </section>
+
+  <section>
+    <h2>压弹记录 <span class="hint">SQLite 索引（push_pop_record）；记录本体在对象存储</span></h2>
+    <div class="panel">
+      <div class="table-scroll">
+        <table>
+          <thead><tr>
+            <th>时间</th><th>栈接口</th><th>操作</th><th class="num">数量</th>
+            <th class="num">深度前→后</th><th class="num">耗时 µs</th><th>对象记录</th>
+          </tr></thead>
+          <tbody id="recordsBody"><tr><td colspan="7" class="empty">加载中…</td></tr></tbody>
+        </table>
+      </div>
+    </div>
+  </section>
+
+  <section>
+    <h2>对象存储 <span class="hint">本地 S3 风格后端 artifacts/object_store（JSON 元数据 + int32 载荷 .bin）</span></h2>
+    <div class="two-col">
+      <div class="panel obj-list" id="objList"><div class="empty">加载中…</div></div>
+      <div class="panel">
+        <div class="viewer-head">
+          <strong style="font-size:13px">对象查看器</strong>
+          <span class="key" id="viewerKey" style="color:var(--muted)">未选择对象</span>
+        </div>
+        <pre class="viewer" id="viewerPre">点击左侧对象 key 查看内容。
+.json 为压/弹记录元数据（含 sha256、校验和、深度、封送次数）；
+.bin 为该批 int32 原始载荷（弹出时按 LIFO 顺序）。</pre>
+      </div>
+    </div>
+  </section>
+
+  <div class="gate-foot">
+    命令行验收：<code>make test</code>（C 契约 + 零分配 + Python 绑定 + 服务契约）·
+    <code>make accept</code>（S1–S9 闸门，写 artifacts/stack_c_bench.json）·
+    <code>make stack-bench</code>（C 十档门限，写 artifacts/stack_acceptance.json）·
+    <code>./verify.sh</code> 一键全量。
+  </div>
+</div>
+<div class="toast" id="toast"></div>
+
+<script>
+"use strict";
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s == null ? "" : s).replace(/[&<>"']/g,
+  (c) => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const fmt = (n) => (n == null ? "–" : Number(n).toLocaleString("zh-CN"));
+let toastTimer = null;
+function toast(msg, isErr) {
+  const t = $("toast");
+  t.textContent = msg;
+  t.style.background = isErr ? "var(--crit)" : "var(--ink)";
+  t.classList.add("show");
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => t.classList.remove("show"), 3200);
+}
+async function api(path, opts) {
+  const r = await fetch(path, opts || {});
+  const ct = r.headers.get("Content-Type") || "";
+  const body = ct.includes("application/json") ? await r.json() : await r.text();
+  if (!r.ok) {
+    const detail = (body && body.detail) || (body && body.error) || r.status;
+    throw new Error(typeof detail === "string" ? detail : JSON.stringify(detail));
+  }
+  return body;
+}
+function opBadge(op) {
+  const map = {push: "op-push", pop: "op-pop", drain_chunk: "op-drain_chunk",
+               reject: "op-reject", clear: "op-clear"};
+  const label = {push: "压入", pop: "弹出", drain_chunk: "分块弹", reject: "满栈拒绝", clear: "清空"};
+  return `<span class="badge ${map[op] || ""}">${label[op] || esc(op)}</span>`;
+}
+
+// ------------------------------------------------------------ 栈卡片（按名字增量更新，保留输入）
+const grid = $("stackGrid");
+const cardRefs = new Map();
+
+function cardHtml(name) {
+  return `
+  <div class="card" data-stack="${esc(name)}">
+    <div class="chead">
+      <span class="sname">${esc(name)}</span>
+      <span class="badge ok" id="cons-${esc(name)}">深度一致</span>
+      <span class="tag" id="upd-${esc(name)}" style="margin-left:auto;font-size:11px"></span>
+    </div>
+    <div class="hero">
+      <span class="depth" id="depth-${esc(name)}">0</span>
+      <span class="cap">/ <span id="cap-${esc(name)}">0</span> 深</span>
+    </div>
+    <div class="meter" role="img" aria-label="容量利用率">
+      <div class="fill" id="bar-${esc(name)}" style="width:0%"></div>
+      <div class="tick" style="left:95%"></div>
+    </div>
+    <div class="meter-row">
+      <span>利用率 <b id="pct-${esc(name)}">0.00%</b>（红线刻度 95%）</span>
+      <span id="win-${esc(name)}"></span>
+    </div>
+    <div class="mini-stats">
+      <div class="ms"><div class="k">累计压入</div><div class="v" id="pushed-${esc(name)}">0</div></div>
+      <div class="ms"><div class="k">累计弹出</div><div class="v" id="popped-${esc(name)}">0</div></div>
+      <div class="ms"><div class="k">拒绝</div><div class="v" id="rej-${esc(name)}">0</div></div>
+      <div class="ms"><div class="k">对象记录</div><div class="v" id="recs-${esc(name)}">0</div></div>
+    </div>
+    <div class="controls">
+      <input type="number" id="cnt-${esc(name)}" value="1000" min="1" max="10000000" title="压入数量">
+      <button class="primary sm" data-act="push">压入</button>
+      <span class="sep"></span>
+      <input type="number" id="max-${esc(name)}" placeholder="弹 N" min="1" title="弹出数量，留空全弹">
+      <button class="sm" data-act="pop">弹出</button>
+      <button class="sm" data-act="drain">分块弹空</button>
+      <button class="sm danger" data-act="clear">清空</button>
+    </div>
+    <div class="msg" id="msg-${esc(name)}">就绪。</div>
+  </div>`;
+}
+
+function setMsg(name, text, kind) {
+  const el = $("msg-" + name);
+  if (!el) return;
+  el.textContent = text;
+  el.className = "msg" + (kind ? " " + kind : "");
+}
+
+function renderStacks(stacks) {
+  const names = new Set(stacks.map((s) => s.stack));
+  for (const [name, ref] of Array.from(cardRefs.entries())) {
+    // 栈被删除，或卡片曾被错误态的 innerHTML 替换而脱离文档：丢弃旧引用后重建
+    if (!names.has(name) || !ref.card.isConnected) { ref.card.remove(); cardRefs.delete(name); }
+  }
+  if (stacks.length) grid.querySelectorAll(".empty").forEach((e) => e.remove());
+  for (const s of stacks) {
+    let ref = cardRefs.get(s.stack);
+    if (!ref) {
+      grid.insertAdjacentHTML("beforeend", cardHtml(s.stack));
+      const card = grid.querySelector(`.card[data-stack="${CSS.escape(s.stack)}"]`);
+      ref = {card};
+      cardRefs.set(s.stack, ref);
+      card.addEventListener("click", onCardClick);
+    }
+    const u = s.utilization * 100;
+    $("depth-" + s.stack).textContent = fmt(s.depth);
+    $("cap-" + s.stack).textContent = fmt(s.capacity);
+    const bar = $("bar-" + s.stack);
+    bar.style.width = Math.max(s.depth > 0 ? 1.5 : 0, u) + "%";
+    bar.classList.toggle("hot", u >= 95);
+    bar.parentElement.title = `${s.stack}: depth=${s.depth}/${s.capacity} (${u.toFixed(2)}%)`;
+    $("pct-" + s.stack).textContent = u.toFixed(2) + "%";
+    $("pushed-" + s.stack).textContent = fmt(s.pushed);
+    $("popped-" + s.stack).textContent = fmt(s.popped);
+    $("rej-" + s.stack).textContent = fmt(s.rejected);
+    $("recs-" + s.stack).textContent = fmt(s.records);
+    $("win-" + s.stack).textContent = `窗口 ${s.window_ints} ints · ${s.copy_backend}`;
+    $("upd-" + s.stack).textContent = s.updated_at || "";
+    const cons = $("cons-" + s.stack);
+    cons.textContent = s.consistent ? "✓ 深度与任务表一致" : "✗ 深度不一致";
+    cons.className = "badge " + (s.consistent ? "ok" : "bad");
+  }
+  if (!stacks.length) grid.innerHTML = '<div class="empty">还没有栈接口，先在上方新建。</div>';
+}
+
+async function onCardClick(ev) {
+  const btn = ev.target.closest("button[data-act]");
+  if (!btn) return;
+  const card = btn.closest(".card");
+  const name = card.dataset.stack;
+  const act = btn.dataset.act;
+  btn.disabled = true;
+  try {
+    if (act === "push") {
+      const n = Math.max(1, parseInt($("cnt-" + name).value || "1000", 10));
+      const r = await api(`/api/stacks/${encodeURIComponent(name)}/push`, {
+        method: "POST", headers: {"Content-Type": "application/json"},
+        body: JSON.stringify({count: n, start: 0})});
+      if (r.ok) setMsg(name, `压入 ${fmt(r.accepted)}：深度 ${fmt(r.depth)}，` +
+        `FFI ${r.elapsed_us} µs，记录 ${r.record_key}`, "ok");
+      else setMsg(name, `满栈拒绝 ${fmt(r.rejected)} 个（返回值 0 / HTTP 409），深度仍为 ${fmt(r.depth)}；记录 ${r.record_key}`, "err");
+    } else if (act === "pop") {
+      const mv = $("max-" + name).value.trim();
+      const body = mv === "" ? {} : {max: parseInt(mv, 10)};
+      const r = await api(`/api/stacks/${encodeURIComponent(name)}/pop`, {
+        method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body)});
+      const head = r.tasks && r.tasks.length ? `首弹 seq=${r.tasks[0].seq} value=${r.tasks[0].value}` : "";
+      setMsg(name, `弹出 ${fmt(r.popped)} 个（LIFO 顺序匹配=${r.order_match}），深度 ${fmt(r.depth)}，` +
+        `${r.elapsed_us} µs；${head}；记录 ${r.record_key}`, r.order_match ? "ok" : "err");
+    } else if (act === "drain") {
+      const r = await api(`/api/stacks/${encodeURIComponent(name)}/drain`, {
+        method: "POST", headers: {"Content-Type": "application/json"}, body: "{}"});
+      setMsg(name, `分块弹空 ${fmt(r.popped)} 个 / ${r.chunks} 块（窗口 ${r.window}），` +
+        `顺序匹配=${r.order_match}，每块一条对象记录`, r.order_match ? "ok" : "err");
+    } else if (act === "clear") {
+      if (!confirm(`确认清空栈 ${name} 的全部 pending 任务与栈内容？`)) { btn.disabled = false; return; }
+      const r = await api(`/api/stacks/${encodeURIComponent(name)}/clear`, {
+        method: "POST", headers: {"Content-Type": "application/json"}, body: "{}"});
+      setMsg(name, `已清空 ${fmt(r.cleared)} 个，深度 0；记录 ${r.record_key}`, "ok");
+    }
+    await refreshAll();
+  } catch (e) {
+    setMsg(name, "操作失败：" + e.message, "err");
+    toast(e.message, true);
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+// ------------------------------------------------------------ 记录表
+async function renderRecords() {
+  const r = await api("/api/records?limit=40");
+  const body = $("recordsBody");
+  if (!r.records.length) { body.innerHTML = '<tr><td colspan="7" class="empty">暂无压弹记录（先在上方压入/弹出）。</td></tr>'; return; }
+  body.innerHTML = r.records.map((x) => `
+    <tr>
+      <td style="white-space:nowrap;color:var(--ink2)">${esc(x.created_at)}</td>
+      <td><span class="sname" style="font-size:12.5px">${esc(x.stack_name)}</span></td>
+      <td>${opBadge(x.op)}</td>
+      <td class="num">${fmt(x.count)}</td>
+      <td class="num">${fmt(x.depth_before)} → ${fmt(x.depth_after)}</td>
+      <td class="num">${x.elapsed_us ? x.elapsed_us.toFixed(2) : "–"}</td>
+      <td>${x.object_key
+        ? `<a class="keylink" data-key="${esc(x.object_key)}">${esc(x.object_key.split("/").pop())}</a>`
+        : '<span style="color:var(--muted)">–</span>'}
+        ${x.payload_key ? `<br><a class="keylink" data-key="${esc(x.payload_key)}" style="color:var(--muted)">${esc(x.payload_key.split("/").pop())} (.bin)</a>` : ""}
+      </td>
+    </tr>`).join("");
+  body.querySelectorAll("a.keylink").forEach((a) =>
+    a.addEventListener("click", () => viewObject(a.dataset.key)));
+}
+
+// ------------------------------------------------------------ 对象存储浏览器
+async function renderObjects(selectKey) {
+  const r = await api("/api/objects?prefix=stack-records");
+  const list = $("objList");
+  if (!r.objects.length) { list.innerHTML = '<div class="empty">对象存储为空。</div>'; return; }
+  list.innerHTML = r.objects.map((k) =>
+    `<div class="ok-row${k === selectKey ? " sel" : ""}" data-key="${esc(k)}">${esc(k)}</div>`).join("");
+  list.querySelectorAll(".ok-row").forEach((row) =>
+    row.addEventListener("click", () => viewObject(row.dataset.key)));
+}
+
+async function viewObject(key) {
+  $("viewerKey").textContent = key;
+  $("viewerPre").textContent = "加载对象 " + key + " …";
+  document.querySelectorAll(".obj-list .ok-row").forEach((r) =>
+    r.classList.toggle("sel", r.dataset.key === key));
+  try {
+    if (key.endsWith(".json")) {
+      const j = await api("/api/objects/" + key);
+      $("viewerPre").textContent = JSON.stringify(j, null, 2);
+    } else {
+      const resp = await fetch("/api/objects/" + key);
+      const buf = await resp.arrayBuffer();
+      const n32 = Math.floor(buf.byteLength / 4);
+      const arr = new Int32Array(buf, 0, Math.min(n32, 32));
+      const vals = Array.from(arr).join(", ");
+      $("viewerPre").textContent =
+        `二进制 int32 载荷：${buf.byteLength} 字节 = ${fmt(n32)} 个 int（${resp.headers.get("Content-Type") || "octet-stream"}）\n` +
+        `前 ${arr.length} 个${key.includes("pop") || key.includes("drain") ? "（LIFO 顺序）" : "（压入顺序）"}：\n[${vals}${n32 > 32 ? ", …" : ""}]`;
+    }
+  } catch (e) {
+    $("viewerPre").textContent = "读取对象失败：" + e.message;
+  }
+}
+
+// ------------------------------------------------------------ 健康 / worker / 新建
+async function renderHealth() {
+  try {
+    const h = await api("/api/health");
+    $("healthDot").className = "dot" + (h.ok ? "" : " off");
+    $("healthText").textContent = h.ok ? `服务正常 · ${h.stacks.length} 个栈接口` : "异常";
+    $("backendTag").textContent = "拷贝后端 " + h.copy_backend;
+    $("windowTag").textContent = `封送窗口 ${h.window_ints} ints = ${h.window_ints * 4 / 1024} KiB`;
+    $("workerStart").disabled = h.worker_running;
+    $("workerStop").disabled = !h.worker_running;
+    const wd = $("healthDot");
+    if (h.worker_running) wd.classList.add("run");
+  } catch (e) {
+    $("healthDot").className = "dot off";
+    $("healthText").textContent = "服务不可达：" + e.message;
+  }
+}
+
+async function refreshAll() {
+  try {
+    const [s] = await Promise.all([api("/api/stacks"), renderRecords().catch(() => {}),
+                                    renderObjects().catch(() => {})]);
+    renderStacks(s.stacks);
+    renderHealth();
+  } catch (e) {
+    grid.innerHTML = `<div class="empty">无法获取 /api/stacks：${esc(e.message)}<br>
+      请确认服务已启动：<code>python3 -I server/stack_server.py</code></div>`;
+    renderHealth();
+  }
+}
+
+$("refreshBtn").addEventListener("click", refreshAll);
+$("autoRefresh").addEventListener("change", (e) => {
+  if (timer) { clearInterval(timer); timer = null; }
+  if (e.target.checked) timer = setInterval(refreshAll, 2000);
+});
+$("workerStart").addEventListener("click", async () => {
+  try { await api("/api/worker/start", {method: "POST", headers: {"Content-Type": "application/json"},
+    body: JSON.stringify({interval: 0.2, batch: 8192})}); toast("后台分块消费已启动（8192 ints/块）"); refreshAll(); }
+  catch (e) { toast(e.message, true); }
+});
+$("workerStop").addEventListener("click", async () => {
+  try { await api("/api/worker/stop", {method: "POST"}); toast("worker 已停止"); refreshAll(); }
+  catch (e) { toast(e.message, true); }
+});
+$("createStack").addEventListener("click", async () => {
+  const name = $("newName").value.trim();
+  const cap = parseInt($("newCap").value || "100000", 10);
+  if (!name) { toast("请填写栈名", true); return; }
+  try {
+    await api("/api/stacks", {method: "POST", headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({name, capacity: cap})});
+    $("newName").value = "";
+    toast(`已新建栈接口 ${name}（容量 ${fmt(cap)}）`);
+    refreshAll();
+  } catch (e) { toast(e.message, true); }
+});
+let timer = setInterval(refreshAll, 2000);
+refreshAll();
+</script>
+</body>
+</html>
