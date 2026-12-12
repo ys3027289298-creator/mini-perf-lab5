@@ -30,12 +30,24 @@ int main(void) {
     printf("vec len=%zu cap=%zu\n", vec.len, vec.cap);
     p5_vec_free(&vec);
 
-    static unsigned char mem[256];
+    static _Alignas(4096) unsigned char mem[256];
     p5_pool pool;
     p5_pool_init(&pool, mem, sizeof mem, 32);
     int got = 0;
-    while (p5_pool_get(&pool)) { if (++got > 20) break; }
-    printf("pool got=%d used=%zu cap=%zu\n", got, pool.used, pool.cap);
+    void *last = 0;
+    for (;;) {
+        void *b = p5_pool_get(&pool);
+        if (!b) break;
+        last = b;
+        got++;
+    }
+    printf("pool got=%d (expect 8) used=%zu cap=%zu left=%zu\n",
+           got, pool.used, pool.cap, p5_pool_left(&pool));
+    printf("pool empty returns null=%d\n", p5_pool_get(&pool) == 0);
+    p5_pool_put(&pool, last);
+    printf("pool after put left=%zu reuse=%d\n",
+           p5_pool_left(&pool), p5_pool_get(&pool) == last);
+    p5_pool_destroy(&pool);
 
     static p5_hash h;
     p5_hash_init(&h);

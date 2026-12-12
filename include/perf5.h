@@ -21,10 +21,35 @@ void   p5_vec_init(p5_vec *v, size_t cap);
 int    p5_vec_push(p5_vec *v, int x);
 void   p5_vec_free(p5_vec *v);
 
-/* 块池 */
-typedef struct { unsigned char *mem; size_t cap; size_t obj; size_t used; } p5_pool;
+/* 块池：线性 bump 分配 + LIFO 空闲链复用。
+   init 把起点对齐到 obj（容量相应缩水），因此每块地址都落在 mem 区间内、
+   互不重叠且是 obj 的整数倍。
+   get 先复用最近归还的块，没有可复用块才推进 bump；可用块数为 0 时返回 0，
+   连取多次仍是 0。
+   p5_pool_put 归还一块：必须是 get 返回过且尚未归还的块。成功返回 1；
+   空指针、不在池内、不是块首地址、从未分配或重复归还时返回 0，计数不变。
+   left 是当前可用块数（含已归还的块），归还后加一、取走后减一。
+   占用位图记录每块是否在调用方手里，占用 nblocks 位。
+   obj >= sizeof(void *) 时空闲链指针写进块内；更小的块放不下指针，
+   改用位图加游标扫描，不额外分配按块大小的数组。 */
+typedef struct {
+    unsigned char *mem;
+    size_t cap;       /* 起点对齐后的可用容量 */
+    size_t obj;       /* 块大小（obj 传 0 时按 1 处理） */
+    size_t used;      /* bump 偏移，字节 */
+    size_t nblocks;   /* 总块数 */
+    size_t left;      /* 当前可用块数 */
+    size_t hint;      /* 小块的扫描游标 */
+    void  *free_head; /* 空闲链头（obj >= sizeof(void *) 时用） */
+    unsigned char *live; /* 每块一位：1 表示已交给调用方 */
+} p5_pool;
 void   p5_pool_init(p5_pool *p, void *mem, size_t cap, size_t obj);
+void   p5_pool_destroy(p5_pool *p);
 void  *p5_pool_get(p5_pool *p);
+int    p5_pool_put(p5_pool *p, void *blk);
+/* 同一归还语义的别名，便于按惯例命名调用 */
+int    p5_pool_return(p5_pool *p, void *blk);
+int    p5_pool_free(p5_pool *p, void *blk);
 
 /* 两级链式哈希 */
 #define P5_HB 64

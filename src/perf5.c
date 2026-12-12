@@ -1,6 +1,7 @@
 #include "perf5.h"
 #include <string.h>
 #include <stdlib.h>
+#include <stdint.h>
 
 void p5_copy(void *dst, const void *src, size_t n) {
     unsigned char *d = (unsigned char *)dst;
@@ -73,16 +74,81 @@ int p5_vec_push(p5_vec *v, int x) {
 }
 void p5_vec_free(p5_vec *v) { free(v->data); v->data = 0; v->len = v->cap = 0; }
 
+/* 块池：bump 分配 + LIFO 空闲链，取/还均 O(1)，分配路径不 malloc。
+   占用位图区分“已交给调用方”和“空闲”，重复归还与凭空归还都能准确拒绝。
+   obj >= sizeof(void *) 时空闲链指针写进块内；更小的块放不下指针，
+   改用位图加游标扫描。 */
 void p5_pool_init(p5_pool *p, void *mem, size_t cap, size_t obj) {
-    p->mem = (unsigned char *)mem; p->cap = cap; p->obj = obj; p->used = 0;
+    unsigned char *base = (unsigned char *)mem;
+    p->obj = obj ? obj : 1;
+    if (p->obj > 1) {
+        uintptr_t rem = (uintptr_t)base % (uintptr_t)p->obj;
+        size_t skip = rem ? (size_t)((uintptr_t)p->obj - rem) : 0;
+        if (skip > cap) skip = cap;
+        cap -= skip;
+        base += skip;
+    }
+    p->mem = base;
+    p->cap = cap;
+    p->used = 0;
+    p->nblocks = cap / p->obj;
+    p->left = p->nblocks;
+    p->hint = 0;
+    p->free_head = 0;
+    size_t bytes = (p->nblocks + 7) / 8;
+    p->live = bytes ? (unsigned char *)calloc(bytes, 1) : 0;
+    if (bytes && !p->live) {                /* 位图分配失败：池不可用，安全失败 */
+        p->nblocks = p->left = 0;
+        p->cap = 0;
+        p->used = 0;
+    }
 }
+void p5_pool_destroy(p5_pool *p) { free(p->live); p->live = 0; }
+static int p5__bit(const p5_pool *p, size_t i) { return (p->live[i >> 3] >> (i & 7)) & 1u; }
 void *p5_pool_get(p5_pool *p) {
-    /* 满判断写成 used > cap，最后一块越界 */
-    if (p->used > p->cap) return 0;
-    void *r = p->mem + p->used;
-    p->used += p->obj;
-    return r;
+    if (!p->left) return 0;                 /* 池已用完：失败，连取仍是 0 */
+    p->left--;
+    size_t idx;
+    if (p->free_head) {                     /* 先复用最近归还的块 */
+        unsigned char *r = (unsigned char *)p->free_head;
+        p->free_head = *(void **)r;
+        idx = (size_t)(r - p->mem) / p->obj;
+    } else if (p->obj >= sizeof(void *)) {
+        idx = p->used / p->obj;             /* 没有可复用块，推进 bump */
+        p->used += p->obj;
+    } else {                                /* 小块：从游标找第一个空闲块 */
+        idx = p->hint;
+        while (idx < p->nblocks && p5__bit(p, idx)) idx++;
+        if (idx == p->nblocks) {            /* 位图全占用，回退到游标 0 再扫 */
+            idx = 0;
+            while (idx < p->nblocks && p5__bit(p, idx)) idx++;
+        }
+        p->hint = idx;
+    }
+    p->live[idx >> 3] |= (unsigned char)(1u << (idx & 7));
+    return p->mem + idx * p->obj;
 }
+int p5_pool_put(p5_pool *p, void *blk) {
+    if (!blk || !p->live) return 0;
+    uintptr_t b = (uintptr_t)blk, lo = (uintptr_t)p->mem;
+    if (b < lo || b - lo >= p->cap) return 0;
+    size_t off = (size_t)(b - lo);
+    if (off % p->obj) return 0;             /* 不是块首地址 */
+    size_t idx = off / p->obj;
+    if (idx >= p->nblocks || !p5__bit(p, idx)) return 0; /* 未分配或重复归还 */
+    p->live[idx >> 3] &= (unsigned char)~(1u << (idx & 7));
+    if (p->obj >= sizeof(void *)) {
+        unsigned char *q = p->mem + idx * p->obj;
+        *(void **)q = p->free_head;
+        p->free_head = q;
+    } else {
+        if (idx < p->hint) p->hint = idx;
+    }
+    p->left++;
+    return 1;
+}
+int p5_pool_return(p5_pool *p, void *blk) { return p5_pool_put(p, blk); }
+int p5_pool_free(p5_pool *p, void *blk) { return p5_pool_put(p, blk); }
 
 void p5_hash_init(p5_hash *h) {
     for (int i = 0; i < P5_HB; i++) h->b[i] = 0;
@@ -329,11 +395,14 @@ long p5_bits_first_zero(const p5_bits *b) {
     return -1;
 }
 
-size_t p5_pool_left(const p5_pool *p) {
-    if (p->used >= p->cap) return 0;
-    return (p->cap - p->used) / (p->obj ? p->obj : 1);
+size_t p5_pool_left(const p5_pool *p) { return p->left; }
+void p5_pool_reset(p5_pool *p) {
+    p->used = 0;
+    p->left = p->nblocks;
+    p->hint = 0;
+    p->free_head = 0;
+    if (p->live) memset(p->live, 0, (p->nblocks + 7) / 8);
 }
-void p5_pool_reset(p5_pool *p) { p->used = 0; }
 
 size_t p5_ring_peek(const p5_ring *r, size_t back, int *out) {
     if (r->head == r->tail) return 0;
