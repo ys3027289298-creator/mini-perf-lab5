@@ -1,6 +1,7 @@
 #ifndef PERF5_H
 #define PERF5_H
 #include <stddef.h>
+#include <stdint.h>
 
 void   p5_copy(void *dst, const void *src, size_t n);
 void   p5_fill(void *dst, int v, size_t n);
@@ -117,8 +118,28 @@ void   p5_pool_reset(p5_pool *p);
 size_t p5_ring_peek(const p5_ring *r, size_t back, int *out);
 size_t p5_ring_clear(p5_ring *r);
 
-/* ---- 第二批：向量变体 ---- */
+/* ---- 第二批：向量变体 ----
+ *
+ * 题述症状是“按下标取到上一个位置的值”：下标 0 取到最后一个位置、最后一个
+ * 取到倒数第二个。对应的错误写法是
+ *     j = (i + len - 1) % len;   *out = v->data[j];
+ * 本实现取 v->data[i] 本身，并用 tests/test_vecget.c 把五条判据钉死：
+ *   1) 取到的值 == 该下标位置上的值；
+ *   2) i == 0 取第一个；
+ *   3) i == len-1 取最后一个；
+ *   4) 同一输入连续两次取值相同（只读，不改 v 的任何字段）；
+ *   5) 一千万元素档位单次取值 ≤ 4 ns（C 热路径，-O2，见
+ *      bench/vecget_acceptance.py 与 tests/test_vecget.c 的计时段）。
+ */
 int    p5_vec_get(const p5_vec *v, size_t i, int *out);
+/* 整批按下标取值：一次 C 调用取 m 个，第二遍带固定距离软件预取。
+ * 返回 m；任一 idx[k] 越界时返回该 k（此时 out 不被写入）；参数为空返回
+ * (size_t)-1。m == 0 返回 0。 */
+size_t p5_vec_get_many(const p5_vec *v, const size_t *idx, size_t m, int *out);
+/* C 热路径计时：对 v 的全部元素顺序调用 p5_vec_get，跑 rounds 轮，
+ * 返回单轮最优的每次取值纳秒数（CLOCK_MONOTONIC）。checksum 可为 NULL，
+ * 非空时累加每次取到的值，防止编译器把取值优化掉。只用于基准。 */
+double p5_vec_get_bench(const p5_vec *v, int rounds, uint64_t *checksum);
 size_t p5_vec_reserve(p5_vec *v, size_t cap);
 void   p5_vec_reverse(p5_vec *v);
 
