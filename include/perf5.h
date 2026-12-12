@@ -84,11 +84,20 @@ void   p5_skip_init(p5_skip *s);
 int    p5_skip_insert(p5_skip *s, int key);
 int    p5_skip_find(const p5_skip *s, int key);
 
-/* ---- 第二批：LRU 缓存 ---- */
-#define P5_LRU 32
-typedef struct { int key; int val; unsigned tick; int used; } p5_lent;
-typedef struct { p5_lent e[P5_LRU]; unsigned now; } p5_lru;
-void   p5_lru_init(p5_lru *c);
+/* ---- 第二批：LRU 缓存（哈希 + 双向链表，O(1)，容量可配） ---- */
+typedef struct { int key; int val; int prev; int next; int hnext; } p5_lnode;
+typedef struct {
+    p5_lnode *n;    /* 节点池，cap 个 */
+    int *bkt;       /* 哈希桶，大小为 2 的幂 */
+    size_t cap;     /* 容量，0 表示不接受任何元素 */
+    size_t len;
+    size_t nb;
+    int head;       /* 最近使用 */
+    int tail;       /* 最久没用，满了挤它 */
+    int freeh;      /* 空闲槽位链 */
+} p5_lru;
+int    p5_lru_init(p5_lru *c, size_t cap);
+void   p5_lru_free(p5_lru *c);
 int    p5_lru_get(p5_lru *c, int key, int *val);
 void   p5_lru_put(p5_lru *c, int key, int val);
 
