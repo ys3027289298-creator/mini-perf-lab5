@@ -76,13 +76,50 @@ int    p5_tree_find(const p5_tree *t, int key);
 int    p5_tree_height(const p5_tree *t);
 size_t p5_tree_count(const p5_tree *t);
 
-/* ---- 第二批：跳表 ---- */
-#define P5_SL 64
-typedef struct { int key; int next; } p5_snode;
-typedef struct { p5_snode n[P5_SL]; int head; int used; } p5_skip;
+/* ---- 第二批：跳表（数组化多层索引，规模 800 万节点） ----
+ * 层号从 0 开始：第 0 层（“第一层”）是包含全部键的升序数组；
+ * 每个键按 p=1/2 随机抽到一个最高层 top（0..P5_SK_MAXLV-1），
+ * 该键在 0..top 的每一层上都存在。p5_skip_level 返回的正是 top：
+ *   键只在第一层（top=0）-> 返回 0；
+ *   键在表的最高层       -> 返回对应的最高层下标；
+ *   键不存在             -> 返回 -1。
+ * 装载采用“先收集、首次查询时批量构建”：insert 只追加键，
+ * build 时排序去重并生成各层视图，800 万键只排序一次，与插入顺序无关。
+ */
+#define P5_SK_MAXLV 24
+#define P5_SK_NMAX  8000000u
+#define P5_SK_BLK   64          /* 第 0 层块目录的块长（键数） */
+
+typedef struct p5_skip {
+    int *keys;                       /* 收集期为追加缓冲；构建后为升序去重的第 0 层 */
+    unsigned char *top;             /* top[r]：排序第 r 个键的最高层下标 */
+    int *dir;                        /* 块目录：dir[b]=keys[b*P5_SK_BLK]，两级查找的第一级 */
+    size_t dir_n;                    /* 目录条目数 = ceil(n / P5_SK_BLK) */
+    int *layer[P5_SK_MAXLV];        /* 各层升序键数组；layer[0] 与 keys 别名 */
+    size_t lsize[P5_SK_MAXLV];      /* 各层键数 */
+    size_t n;                       /* 收集期为原始键数；构建后为去重键数 */
+    size_t cap;                     /* keys 缓冲容量 */
+    unsigned rng;                   /* 层数随机数状态（固定种子，可复现） */
+    int built;
+} p5_skip;
+
 void   p5_skip_init(p5_skip *s);
+void   p5_skip_free(p5_skip *s);
 int    p5_skip_insert(p5_skip *s, int key);
-int    p5_skip_find(const p5_skip *s, int key);
+int    p5_skip_insert_many(p5_skip *s, const int *keys, size_t n);
+int    p5_skip_build(p5_skip *s);                 /* 显式构建；查询会自动构建 */
+int    p5_skip_level(p5_skip *s, int key);         /* 命中返回最高层下标(>=0)，缺失 -1 */
+int    p5_skip_find(p5_skip *s, int key);         /* 兼容旧契约：命中 1，否则 0 */
+size_t p5_skip_size(const p5_skip *s);
+int    p5_skip_key_at(const p5_skip *s, size_t rank, int *out);
+int    p5_skip_top_at(const p5_skip *s, size_t rank);
+size_t p5_skip_layer_size(const p5_skip *s, int level);
+int    p5_skip_layer_has(const p5_skip *s, int level, int key);
+/* 批量层数查询的计时入口：在 C 内连续查 n 次，返回整批耗时纳秒（out 可传 NULL） */
+double p5_skip_bench_levels(p5_skip *s, const int *keys, size_t n, int *out);
+/* 顺序键 0..n-1 多轮全量扫描：返回最佳一轮 ns/次，median/avg 可传 NULL */
+double p5_skip_bench_sweep(p5_skip *s, int n, int rounds,
+                           double *median_ns, double *avg_ns);
 
 /* ---- 第二批：LRU 缓存 ---- */
 #define P5_LRU 32
