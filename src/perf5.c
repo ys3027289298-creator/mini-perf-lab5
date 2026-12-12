@@ -1,6 +1,7 @@
 #include "perf5.h"
 #include <string.h>
 #include <stdlib.h>
+#include <stdint.h>
 
 void p5_copy(void *dst, const void *src, size_t n) {
     unsigned char *d = (unsigned char *)dst;
@@ -324,8 +325,47 @@ int p5_hash_remove(p5_hash *h, int key) {
     return 0;
 }
 
+/* 按机器字扫描：全满返回 -1；块交界处逐块推进，不跳位；
+   最后一个字先按 nbits 掩码，挡住填充位 */
 long p5_bits_first_zero(const p5_bits *b) {
-    for (size_t i = 0; i < b->nbits; i++) if (!(b->bm[i / 8] & (1u << (i % 8)))) return (long)i;
+    size_t nbytes = (b->nbits + 7) / 8;
+    if (!nbytes) return -1;
+    const unsigned char *p = b->bm;
+    const unsigned char *end = p + nbytes;
+
+    /* 头部：逐字节走到 8 字节对齐（最多 7 字节，每个字都落在 nbits 内） */
+    while (p < end && ((uintptr_t)p & 7u)) {
+        if (*p != 0xFFu) {
+            long idx = (long)(__builtin_ctz((unsigned)(~*p & 0xFFu)));
+            if ((size_t)idx < b->nbits) return (long)(p - b->bm) * 8 + idx;
+            return -1;
+        }
+        p++;
+    }
+
+    /* 中间：整块的 64 位字 */
+    while (p + 8 <= end) {
+        uint64_t w;
+        memcpy(&w, p, 8);
+        if (w != UINT64_C(0xFFFFFFFFFFFFFFFF)) {
+            long idx = (long)__builtin_ctzll(~w);
+            size_t bit = (size_t)(p - b->bm) * 8 + (size_t)idx;
+            if (bit < b->nbits) return (long)bit;
+            return -1;
+        }
+        p += 8;
+    }
+
+    /* 尾部：不足一个字的字节，掩码挡住 nbits 之外的填充位 */
+    if (p < end) {
+        uint64_t w = 0;
+        size_t rem = (size_t)(end - p);
+        memcpy(&w, p, rem);
+        size_t valid = b->nbits - (size_t)(p - b->bm) * 8;
+        if (valid < 64) w |= (UINT64_MAX << valid);
+        if (w != UINT64_C(0xFFFFFFFFFFFFFFFF))
+            return (long)((p - b->bm) * 8 + __builtin_ctzll(~w));
+    }
     return -1;
 }
 
