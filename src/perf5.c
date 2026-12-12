@@ -369,3 +369,28 @@ void p5_vec_reverse(p5_vec *v) {
         int t = v->data[i]; v->data[i] = v->data[j]; v->data[j] = t;
     }
 }
+
+/* ================= 第三批：键分桶 ================= */
+
+/* Murmur3 32 位收尾混合：低位的变化经 xorshift+乘法扩散到全部比特，
+ * 保证连续键、小整数键也能均匀打散，避免直接取模时的聚集。 */
+static unsigned p5_mix(unsigned x) {
+    x ^= x >> 16;
+    x *= 0x85ebca6bu;
+    x ^= x >> 13;
+    x *= 0xc2b2ae35u;
+    x ^= x >> 16;
+    return x;
+}
+
+unsigned p5_bucket_of(int key, unsigned nbuckets) {
+    if (nbuckets == 0) return 0;
+    return p5_mix((unsigned)key) % nbuckets;
+}
+
+void p5_partition(const int *keys, size_t n, unsigned nbuckets, size_t *counts) {
+    if (nbuckets == 0) return;
+    for (unsigned i = 0; i < nbuckets; i++) counts[i] = 0;
+    for (size_t i = 0; i < n; i++)
+        counts[p5_bucket_of(keys[i], nbuckets)]++;
+}

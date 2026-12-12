@@ -122,4 +122,10 @@ int    p5_vec_get(const p5_vec *v, size_t i, int *out);
 size_t p5_vec_reserve(p5_vec *v, size_t cap);
 void   p5_vec_reverse(p5_vec *v);
 
+/* ---- 第三批：键分桶 ---- */
+/* 把一个键稳定地映射到 [0, nbuckets)；nbuckets 为 0 时返回 0 */
+unsigned p5_bucket_of(int key, unsigned nbuckets);
+/* 统计 n 个键在 nbuckets 个桶中的落点，counts 长度至少为 nbuckets */
+void   p5_partition(const int *keys, size_t n, unsigned nbuckets, size_t *counts);
+
 #endif
