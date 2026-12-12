@@ -17,13 +17,19 @@ build/$(MODE)/libperf5.so: build/$(MODE)/perf5.o
 build/$(MODE)/test_perf5: tests/test_perf5.c build/$(MODE)/perf5.o | build/$(MODE)
 	$(CC) $(CFLAGS) $< build/$(MODE)/perf5.o -o $@
 
+build/$(MODE)/bench_insert: bench/bench_insert.c build/$(MODE)/perf5.o | build/$(MODE)
+	$(CC) $(CFLAGS) $< build/$(MODE)/perf5.o -o $@
+
 test: all
 	./build/$(MODE)/test_perf5
 
 bench: all
 	python3 bench/bench.py
 
+bench-insert: build/$(MODE)/bench_insert
+	./build/$(MODE)/bench_insert
+
 clean:
 	rm -rf build
 
-.PHONY: all test bench clean
+.PHONY: all test bench bench-insert clean

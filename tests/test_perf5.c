@@ -67,5 +67,22 @@ int main(void) {
     printf("group_sum %zu:", g);
     for (size_t i = 0; i < g; i++) printf(" %d=%ld", uniq[i], sums[i]);
     printf("\n");
+
+    /* sorted_insert：空数组、头/中/尾、重复值放在相等元素之后、容量满 */
+    int si[8]; size_t sn = 0;
+    int si_ok = 1;
+    si_ok &= p5_sorted_insert(si, &sn, 8, 5) == 1 && sn == 1;          /* 空数组 */
+    si_ok &= p5_sorted_insert(si, &sn, 8, 9) == 1 && si[1] == 9;       /* 末尾 */
+    si_ok &= p5_sorted_insert(si, &sn, 8, 1) == 1 && si[0] == 1;       /* 开头 */
+    si_ok &= p5_sorted_insert(si, &sn, 8, 5) == 1;                     /* 重复值 */
+    static const int expect_si[5] = {1, 5, 5, 9, 0};
+    for (int i = 0; i < 4; i++) si_ok &= (si[i] == expect_si[i]);      /* 第二个 5 在第一个之后 */
+    si_ok &= p5_sorted_insert(si, &sn, 4, 7) == 0;                     /* 容量满，拒绝且不改动 */
+    si_ok &= sn == 4;
+    {
+        int sorted = 1;
+        for (size_t i = 1; i < sn; i++) if (si[i - 1] > si[i]) sorted = 0;
+        printf("sorted_insert ok=%d sorted=%d n=%zu (arr 1,5,5,9)\n", si_ok, sorted, sn);
+    }
     return 0;
 }

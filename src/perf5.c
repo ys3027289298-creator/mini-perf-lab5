@@ -269,11 +269,18 @@ void p5_mat_vec(const double *a, const double *v, double *out, size_t n) {
     }
 }
 
+/* 有序插入：二分找上界定位 O(log n)，memmove 一次搬移 O(n) 元素；
+ * 重复值放在相等元素之后，与原线性实现语义一致。 */
 int p5_sorted_insert(int *a, size_t *n, size_t cap, int v) {
     if (*n >= cap) return 0;
-    size_t i = *n;
-    while (i > 0 && a[i - 1] > v) { a[i] = a[i - 1]; i--; }
-    a[i] = v;
+    size_t lo = 0, hi = *n;
+    while (lo < hi) {
+        size_t mid = lo + (hi - lo) / 2;
+        if (a[mid] <= v) lo = mid + 1;
+        else hi = mid;
+    }
+    memmove(a + lo + 1, a + lo, (*n - lo) * sizeof(int));
+    a[lo] = v;
     (*n)++;
     return 1;
 }
